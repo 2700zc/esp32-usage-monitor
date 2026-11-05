@@ -67,15 +67,53 @@ bool hwInputInit() {
 }
 
 #if BOARD_PWR_KEY_VIA_AXP
-// PWR 键在 2.16 上有两路信号：GPIO16（PWRON 经 BSS138 反相）和 AXP2101 自己
-// 的 PKEY 短按中断。电池供电时 GPIO16 这一路实测读不到按下（插 USB 才正常），
-// 但 PMIC 始终看得见这个键——设备就是靠它开关机的。两路都收，按时间戳去重：
-// GPIO 有边沿说明这一路是活的，1 秒内的 AXP 事件视为同一次按键，避免插 USB
-// 时一次点击算两下。
-static uint32_t s_pwrGpioEdgeMs = 0;
-static uint32_t s_pwrAxpPollMs  = 0;
-#endif
+// 2.16 的 PWR 键走 AXP2101 的 PKEY 边沿中断。GPIO16 那一路（PWRON 经
+// BSS138）在电池供电时不可靠；PMIC 的「短按」事件又可能把快速两连击合并成
+// 一次。原始边沿是锁存的，20ms 轮询不会漏，按下/抬起状态也能完整还原，
+// 所以长按（密码键盘连发）和双击都照常工作。
+static void scanKey1() {
+  const uint32_t now = millis();
+  static uint32_t pollMs   = 0;
+  static bool     down     = false;
+  static int8_t   gpioLast = -1;
 
+  s_a.wasPressed  = false;
+  s_a.wasReleased = false;
+
+  bool press = false, release = false;
+  if (now - pollMs >= 20) {
+    pollMs = now;
+    hwAxpPekeyEdges(press, release);
+  }
+
+  // GPIO16 只作为补充边沿：电池供电时它可能常高/常低，第一次读只记状态，
+  // 不把开机时的电平当成一次按下。
+  const bool gpio = digitalRead(PIN_KEY1) == HIGH;
+  bool gpioPress = false, gpioRelease = false;
+  if (gpioLast < 0) {
+    gpioLast = gpio;
+  } else {
+    gpioPress   = gpio && !gpioLast;
+    gpioRelease = !gpio && gpioLast;
+    gpioLast    = gpio;
+  }
+
+  // AXP 边沿是权威来源；GPIO 和 AXP 指向同一次按键时由 down 状态自然去重。
+  if ((press || gpioPress) && !down) {
+    down            = true;
+    s_a.isPressed   = true;
+    s_a.wasPressed  = true;
+    s_a.pressedAt   = now;
+    Serial.println("pwr: down");
+  }
+  if ((release || gpioRelease) && down) {
+    down            = false;
+    s_a.isPressed   = false;
+    s_a.wasReleased = true;
+    Serial.println("pwr: up");
+  }
+}
+#else
 static void scanKey1() {
   uint32_t now = millis();
 #if BOARD_KEY1_ACTIVE_HIGH
@@ -87,24 +125,8 @@ static void scanKey1() {
   s_a.wasReleased = !pressed && s_a.isPressed;
   if (s_a.wasPressed) s_a.pressedAt = now;
   s_a.isPressed = pressed;
-
-#if BOARD_PWR_KEY_VIA_AXP
-  if (s_a.wasPressed || s_a.wasReleased) s_pwrGpioEdgeMs = now;
-
-  // 20ms 轮一次 PMIC 状态寄存器：每帧都读会把 I2C 总线占满，50Hz 足够跟手。
-  // 开机 3 秒内的事件丢掉：那多半是开机时按住 PWR 留下的，别让它触发刷新。
-  if (now - s_pwrAxpPollMs >= 20) {
-    s_pwrAxpPollMs = now;
-    const bool hit = hwAxpPekeyShortPress();
-    if (hit && now >= 3000 && now - s_pwrGpioEdgeMs >= 1000) {
-      s_a.wasPressed  = true;
-      s_a.wasReleased = true;
-      s_a.pressedAt   = now;
-      Serial.println("pwr: axp");
-    }
-  }
-#endif
 }
+#endif
 
 #if BOARD_HAS_KEY2
 static void scanKey2() {
