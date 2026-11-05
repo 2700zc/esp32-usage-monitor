@@ -1,0 +1,464 @@
+#include "page_water.h"
+#include "hw/display.h"
+#include "hw/imu.h"
+#include <Arduino.h>
+#include <math.h>
+
+// ─────────────────────────────────────────────────────────────────────────
+// 版面：水箱铺满面板，四周留 24px。水在箱内，水面永远垂直于「屏幕平面上的
+// 重力」——屏幕本身不动，倾斜机器时是水在流，不是方框在转。
+// ─────────────────────────────────────────────────────────────────────────
+namespace {
+
+// 调试：把加速度计原始值和换算后的重力方向打到串口，用来标定轴向。
+// 标定完改回 0。
+#define WATER_DEBUG 0
+
+constexpr int W       = 480;                 // 帧缓冲边长
+constexpr int TANK    = 432;                 // 水箱边长
+constexpr int TANK_X0 = (W - TANK) / 2;
+constexpr int TANK_Y0 = (W - TANK) / 2;
+constexpr int TOP     = TANK_Y0 + 1;         // 水体可用区（让出 1px 边框）
+constexpr int BOT     = TANK_Y0 + TANK - 2;
+constexpr float CXf   = W * 0.5f;
+constexpr float CYf   = W * 0.5f;
+constexpr float HALF  = TANK * 0.5f;
+
+constexpr float FILL_RATIO = 0.62f;
+constexpr float WATER_AREA = FILL_RATIO * (float)TANK * (float)TANK;
+
+// 波场：一列 2px，216 列。c≈260px/s，基频约 3.3s，慢一点更有"丝滑"感。
+constexpr int   SIM      = TANK / 2;
+constexpr float DX       = 2.0f;
+constexpr float WAVE_K   = 67600.0f / (DX * DX);
+constexpr float WAVE_DAMP = 0.7f;
+constexpr float VISC     = 0.07f;
+constexpr float MAX_ETA  = 130.0f;
+constexpr float AMBIENT  = 26.0f;
+constexpr float DRIVE_A  = 0.22f;            // 倾角角加速度 → 甩浪
+constexpr float DRIVE_W  = 0.07f;            // 倾角角速度 → 贴壁
+constexpr float LEVEL_K  = 170.0f;
+constexpr float LEVEL_D  = 24.0f;
+constexpr float STEP_S   = 1.0f / 240.0f;
+constexpr uint32_t FRAME_MIN_MS = 33;        // 推屏限速 ~30fps
+constexpr uint32_t IMU_MS       = 16;        // 加速度计采样节流
+
+// ── 状态 ──
+uint16_t s_lut[W];              // 水深渐变（屏幕 y 方向固定色）
+uint16_t s_edgeCol;             // 水箱边框色
+
+float s_eta[SIM], s_vel[SIM], s_tmp[SIM];
+bool  s_active   = false;
+
+float s_gx = 0.0f, s_gy = 1.0f;       // 画布坐标里的重力方向（单位向量）
+float s_gxPrev = 0.0f, s_gyPrev = 1.0f;
+float s_tiltW = 0.0f, s_tiltA = 0.0f; // 水面倾角角速度/角加速度
+float s_tiltWPrev = 0.0f;
+float s_level = 0.0f, s_levelV = 0.0f;
+float s_acc = 0.0f;                   // 定步长累加器
+float s_time = 0.0f;
+
+uint32_t s_lastMs = 0, s_lastPushMs = 0, s_lastImuMs = 0;
+
+// ── 颜色 ──
+uint16_t rgb565(int r, int g, int b) {
+  return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
+
+// ── 几何：半平面 gx*X+gy*Y > c 与方箱的交集面积 ──
+float areaBelow(float c) {
+  static const float PX[4] = { -HALF, HALF, HALF, -HALF };
+  static const float PY[4] = { -HALF, -HALF, HALF, HALF };
+  float d[4];
+  for (int i = 0; i < 4; i++) d[i] = s_gx * PX[i] + s_gy * PY[i] - c;
+
+  float cx[8], cy[8];
+  int n = 0;
+  for (int i = 0; i < 4; i++) {
+    const int j = (i + 1) & 3;
+    if (d[i] > 0) { cx[n] = PX[i]; cy[n] = PY[i]; n++; }
+    if ((d[i] > 0) != (d[j] > 0)) {
+      const float t = d[i] / (d[i] - d[j]);
+      cx[n] = PX[i] + (PX[j] - PX[i]) * t;
+      cy[n] = PY[i] + (PY[j] - PY[i]) * t;
+      n++;
+    }
+  }
+  if (n < 3) return 0.0f;
+  float a = 0.0f;
+  for (int i = 0; i < n; i++) {
+    const int j = (i + 1) % n;
+    a += cx[i] * cy[j] - cx[j] * cy[i];
+  }
+  return fabsf(a) * 0.5f;
+}
+
+// 面积随 c 单调递减 → 二分反解出「水量刚好守恒」的水面位置
+float solveLevel() {
+  const float span = HALF * (fabsf(s_gx) + fabsf(s_gy)) + 2.0f;
+  float lo = -span, hi = span;
+  for (int i = 0; i < 22; i++) {
+    const float m = (lo + hi) * 0.5f;
+    if (areaBelow(m) > WATER_AREA) lo = m; else hi = m;
+  }
+  return (lo + hi) * 0.5f;
+}
+
+// ── 重力：加速度计 → 画布坐标里的重力方向 ──
+void updateGravity(uint32_t nowMs) {
+  float ax = 0, ay = 0, az = 0;
+  if (!hwImuReadAccel(&ax, &ay, &az)) return;
+
+  // QMI8658 轴向：+y 指屏幕上方（竖屏实测 ay≈+0.9 ✓），但 x 轴是镜像的——
+  // 实测「往左倾、水却偏到右边」，所以 x 取反。镜像必须在面板坐标系里做
+  // （就是这里），换到画布坐标再翻会随屏幕旋转变成上下反。
+  float gx = -ax, gy = ay;
+
+  // 屏幕当前旋转：内容转了 k×90°，要把面板坐标转回画布坐标。
+  // 方向实测过：最早用 R(-90°) 每步，横屏时水位整体翻 180°（飘到上面）；
+  // 换成 R(+90°) 每步才对——和 ROT_MADCTL 注释里"方向标反过一次"是同一类坑。
+  for (int k = (int)hwDisplayGetRotation(); k > 0; k--) {
+    const float t = gx;
+    gx = -gy;
+    gy = t;
+  }
+
+  const float mag = sqrtf(gx * gx + gy * gy);
+  // 平放时平面内重力趋近 0、方向没有意义：平滑退回「水平」，不然会乱抖
+  float w = (mag - 0.08f) / 0.27f;
+  if (w < 0.0f) w = 0.0f;
+  else if (w > 1.0f) w = 1.0f;
+  float tx = 0.0f, ty = 1.0f;
+  if (mag > 1e-4f) {
+    tx = (gx / mag) * w;
+    ty = (gy / mag) * w + (1.0f - w);
+  }
+  const float inv = 1.0f / sqrtf(tx * tx + ty * ty);
+  tx *= inv;
+  ty *= inv;
+
+  // 一阶低通：压掉加速度计噪声，也让水看起来更黏
+  const uint32_t dtMs = (nowMs - s_lastImuMs) ? (nowMs - s_lastImuMs) : 1;
+  s_lastImuMs = nowMs;
+  const float k = 1.0f - expf(-(float)dtMs / 70.0f);
+  s_gx += (tx - s_gx) * k;
+  s_gy += (ty - s_gy) * k;
+
+  // 水面倾角的变化率必须按「IMU 采样周期」算：按 240Hz 的模拟步长差分，
+  // 一次采样变动会被摊成一个巨大的角速度尖峰，水会被凭空甩飞。
+  const float dtS = (float)dtMs / 1000.0f;
+  const float cross = s_gxPrev * s_gy - s_gyPrev * s_gx;   // ≈ sin(Δφ)
+  s_gxPrev = s_gx;
+  s_gyPrev = s_gy;
+  const float wr = cross / dtS;
+  float a = (wr - s_tiltWPrev) / dtS;
+  s_tiltWPrev = wr;
+  if (a > 120.0f) a = 120.0f;
+  else if (a < -120.0f) a = -120.0f;
+  s_tiltW = wr;
+  s_tiltA += (a - s_tiltA) * 0.35f;
+
+#if WATER_DEBUG
+  static uint32_t s_dbgMs = 0;
+  if (nowMs - s_dbgMs >= 400) {
+    s_dbgMs = nowMs;
+    Serial.printf("[water] ax=%+.2f ay=%+.2f az=%+.2f rot=%d g=(%+.2f,%+.2f)\n",
+                  ax, ay, az, (int)hwDisplayGetRotation(), s_gx, s_gy);
+  }
+#endif
+}
+
+// ── 波场 ──
+void stepSim(float dt) {
+  s_time += dt;
+
+  const float force = -(s_tiltA * DRIVE_A + s_tiltW * DRIVE_W);
+
+  // 第一遍：只用上一时刻的水面算加速度（同一趟里改 eta 会发散）
+  for (int i = 0; i < SIM; i++) {
+    const float X = (i + 0.5f) * DX - HALF;
+    const float nl = (i > 0) ? s_eta[i - 1] : s_eta[i + 1];
+    const float nr = (i < SIM - 1) ? s_eta[i + 1] : s_eta[i - 1];
+    float a = WAVE_K * (nl + nr - 2.0f * s_eta[i]) - WAVE_DAMP * s_vel[i];
+    a += force * X;
+    a += (sinf(s_time * 1.9f + X * 0.021f) * 0.7f +
+          sinf(s_time * 1.15f - X * 0.010f + 1.7f) * 0.5f) * AMBIENT;
+    s_vel[i] += a * dt;
+    if (s_vel[i] > 3000.0f) s_vel[i] = 3000.0f;
+    else if (s_vel[i] < -3000.0f) s_vel[i] = -3000.0f;
+  }
+  for (int i = 0; i < SIM; i++) s_eta[i] += s_vel[i] * dt;
+
+  // 粘滞（压掉网格噪点）
+  for (int i = 1; i < SIM - 1; i++)
+    s_tmp[i] = s_eta[i] + VISC * (s_eta[i - 1] + s_eta[i + 1] - 2.0f * s_eta[i]);
+  for (int i = 1; i < SIM - 1; i++) s_eta[i] = s_tmp[i];
+
+  // 水位弹簧：几何水位一变（倾斜/连点），水要"咕嘟"一下才到位
+  const float target = solveLevel();
+  const float la = (target - s_level) * LEVEL_K - s_levelV * LEVEL_D;
+  s_levelV += la * dt;
+  s_level += s_levelV * dt;
+
+  // 去掉均值 → 水量守恒
+  float sum = 0.0f;
+  for (int i = 0; i < SIM; i++) sum += s_eta[i];
+  const float mean = sum / SIM;
+  for (int i = 0; i < SIM; i++) s_eta[i] -= mean;
+
+  // 限幅
+  float mx = 0.0f;
+  for (int i = 0; i < SIM; i++) { const float v = fabsf(s_eta[i]); if (v > mx) mx = v; }
+  if (mx > MAX_ETA) {
+    const float k = MAX_ETA / mx;
+    for (int i = 0; i < SIM; i++) s_eta[i] *= k;
+  }
+}
+
+// ── 绘制 ──
+void paintRun(int x, int y0, int y1, bool water) {
+  if (y1 < y0) return;
+  if (y0 < TOP) y0 = TOP;
+  if (y1 > BOT) y1 = BOT;
+  if (y1 < y0) return;
+  uint16_t* p = hwDisplayFrame() + x;
+  if (water) {
+    for (int y = y0; y <= y1; y++) p[y * W] = s_lut[y];
+  } else {
+    for (int y = y0; y <= y1; y++) p[y * W] = 0x0000;
+  }
+}
+
+void drawBorder() {
+  uint16_t* fb = hwDisplayFrame();
+  for (int x = TANK_X0; x < TANK_X0 + TANK; x++) {
+    fb[TANK_Y0 * W + x] = s_edgeCol;
+    fb[(TANK_Y0 + TANK - 1) * W + x] = s_edgeCol;
+  }
+  for (int y = TANK_Y0; y < TANK_Y0 + TANK; y++) {
+    fb[y * W + TANK_X0] = s_edgeCol;
+    fb[y * W + TANK_X0 + TANK - 1] = s_edgeCol;
+  }
+}
+
+// 水色表：从箱顶的浅蓝到箱底的深蓝，固定不变——水面动、水体颜色不动
+void buildLut() {
+  struct Stop { float t; int r, g, b; };
+  static const Stop STOPS[] = {
+    { 0.00f, 132, 222, 255 },
+    { 0.14f,  64, 174, 242 },
+    { 0.42f,  30, 118, 220 },
+    { 0.72f,  16,  66, 168 },
+    { 1.00f,   8,  32, 104 },
+  };
+  const int N = (int)(sizeof(STOPS) / sizeof(STOPS[0]));
+  for (int y = 0; y < W; y++) {
+    float t = (float)(y - TANK_Y0) / (float)TANK;
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    int i = 0;
+    while (i < N - 2 && t > STOPS[i + 1].t) i++;
+    const float f = (t - STOPS[i].t) / (STOPS[i + 1].t - STOPS[i].t);
+    const int r = STOPS[i].r + (int)((STOPS[i + 1].r - STOPS[i].r) * f);
+    const int g = STOPS[i].g + (int)((STOPS[i + 1].g - STOPS[i].g) * f);
+    const int b = STOPS[i].b + (int)((STOPS[i + 1].b - STOPS[i].b) * f);
+    s_lut[y] = rgb565(r, g, b);
+  }
+  s_edgeCol = rgb565(46, 82, 118);
+}
+
+inline void putPixelRaw(int x, int y, uint16_t c) {
+  if (x < 0 || x >= W || y < 0 || y >= W) return;
+  hwDisplayFrame()[y * W + x] = c;
+}
+
+// ── 屏上读数：角度大字 + 重力方向小表盘 ──
+// 5×7 点阵数字（0-9）+ 负号，按倍数放大画在原生分辨率上，倾斜着也看得清。
+const uint8_t GLYPH57[11][7] = {
+  {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E},  // 0
+  {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E},  // 1
+  {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F},  // 2
+  {0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E},  // 3
+  {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02},  // 4
+  {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E},  // 5
+  {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E},  // 6
+  {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08},  // 7
+  {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E},  // 8
+  {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C},  // 9
+  {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00},  // -
+};
+const uint8_t RING5[5] = {0x0E, 0x11, 0x11, 0x11, 0x0E};   // 度符号
+
+void blitBits(int x, int y, const uint8_t* rows, int nrow, int sc, uint16_t col) {
+  uint16_t* fb = hwDisplayFrame();
+  for (int r = 0; r < nrow; r++) {
+    const uint8_t bits = rows[r];
+    for (int c = 0; c < 5; c++) {
+      if (!(bits & (0x10 >> c))) continue;
+      const int px = x + c * sc, py = y + r * sc;
+      for (int dy = 0; dy < sc; dy++) {
+        uint16_t* p = fb + (py + dy) * W + px;
+        for (int dx = 0; dx < sc; dx++) p[dx] = col;
+      }
+    }
+  }
+}
+
+void fillRectAt(int x0, int y0, int w, int h, uint16_t c) {
+  uint16_t* fb = hwDisplayFrame();
+  for (int y = y0; y < y0 + h; y++)
+    for (int x = x0; x < x0 + w; x++) fb[y * W + x] = c;
+}
+
+void drawHud() {
+  const uint16_t fg  = rgb565(232, 248, 255);
+  const uint16_t bg  = rgb565(6, 12, 22);
+  const uint16_t dim = rgb565(92, 134, 172);
+
+  // 倾角：画布坐标里重力方向的极角。0° = 水平，正 = 右侧下沉。
+  int deg = (int)lroundf(atan2f(s_gx, s_gy) * 57.29578f);
+  if (deg > 180) deg = 180;
+  if (deg < -180) deg = -180;
+
+  char txt[8];
+  snprintf(txt, sizeof(txt), "%d", deg);
+  const int nch = (int)strlen(txt);
+  const int sc = 5, gw = 5 * sc, gap = 4, dm = 15;
+  const int tw = nch * gw + (nch - 1) * gap + gap + dm;
+
+  const int bx = 452 - tw - 14;
+  const int by = 28;
+  fillRectAt(bx, by, tw + 14, 7 * sc + 14, bg);
+
+  int x = bx + 7;
+  const int y = by + 7;
+  for (int i = 0; i < nch; i++) {
+    const char ch = txt[i];
+    const int gi = (ch == '-') ? 10 : (ch - '0');
+    if (gi >= 0 && gi <= 10) blitBits(x, y, GLYPH57[gi], 7, sc, fg);
+    x += gw + gap;
+  }
+  blitBits(x, y, RING5, 5, 3, fg);
+
+  // 小表盘：指针指向画布坐标里的重力方向，和实际倾斜方向一对一，好核对
+  const int cx = 452 - 26;
+  const int cy = by + 7 * sc + 14 + 30;
+  for (int dy = -22; dy <= 22; dy++) {
+    for (int dx = -22; dx <= 22; dx++) {
+      const int d2 = dx * dx + dy * dy;
+      if (d2 <= 22 * 22 && d2 >= 20 * 20) putPixelRaw(cx + dx, cy + dy, dim);
+    }
+  }
+  for (int t = 2; t <= 19; t++) {
+    putPixelRaw(cx + (int)lroundf(s_gx * t), cy + (int)lroundf(s_gy * t), fg);
+  }
+  putPixelRaw(cx, cy, fg);
+}
+
+void render() {
+  // gy 可能接近 0（机器横过来，水面接近竖直）：限一下幅，靠钳位把列判成满/空
+  const float gy = (s_gy >= 0.0f) ? fmaxf(s_gy, 1e-3f) : fminf(s_gy, -1e-3f);
+  const bool below = (gy > 0.0f);
+
+  for (int col = 0; col < TANK; col++) {
+    const int x = TANK_X0 + col;
+    const float X = (float)x - CXf;
+
+    // 相邻模拟列之间线性插值，避免 2px 台阶
+    const float u = (float)col / DX;
+    int c0 = (int)u;
+    if (c0 < 0) c0 = 0;
+    if (c0 > SIM - 1) c0 = SIM - 1;
+    const int c1 = (c0 + 1 < SIM) ? c0 + 1 : c0;
+    const float f = u - (float)c0;
+    const float eta = s_eta[c0] + (s_eta[c1] - s_eta[c0]) * f;
+
+    const float yf = CYf + (s_level - s_gx * X) / gy + eta;
+
+    int a, b;
+    if (below) {
+      a = (int)floorf(yf + 0.5f);
+      b = BOT;
+    } else {
+      a = TOP;
+      b = (int)ceilf(yf) - 1;
+    }
+    if (a < TOP) a = TOP;
+    if (a > BOT + 1) a = BOT + 1;
+    if (b > BOT) b = BOT;
+    if (b < TOP - 1) b = TOP - 1;
+
+    // 整列重画：上面空气、中间水、下面空气。
+    // 用"增量重绘"（只补新旧水线之间的条带）在重力接近水平时（gy→0，整列
+    // 会在全满/全空之间跳）两条修补规则会互相覆盖，留下残影，这里直接全画。
+    paintRun(x, TOP, a - 1, false);
+    paintRun(x, a, b, true);
+    paintRun(x, b + 1, BOT, false);
+  }
+
+  drawHud();      // 角度读数和小表盘画在最上层
+}
+
+}  // namespace
+
+// ─────────────────────────────────────────────────────────────────────────
+bool waterPageInit() {
+  buildLut();
+  return true;
+}
+
+void waterPageEnter(uint32_t nowMs) {
+  uint16_t* fb = hwDisplayFrame();
+  if (!fb) return;
+  hwDisplayClearFrame();
+  drawBorder();
+
+  for (int i = 0; i < SIM; i++) { s_eta[i] = 0.0f; s_vel[i] = 0.0f; }
+  s_acc = 0.0f;
+  s_levelV = 0.0f;
+  s_tiltA = s_tiltW = s_tiltWPrev = 0.0f;
+  s_gxPrev = s_gx;
+  s_gyPrev = s_gy;
+
+  // 几何水位先算准，再把弹簧压到目标上，免得进页面先"掉"一下
+  s_level = solveLevel();
+  s_levelV = 0.0f;
+
+  // 进页面给水面几下扰动，一进去就在荡
+  for (int k = 0; k < 3; k++) s_vel[2 + (rand() % (SIM - 4))] += (float)((rand() % 200) - 100);
+
+  s_lastMs = nowMs;
+  s_lastImuMs = nowMs;
+  s_lastPushMs = 0;
+  s_active = true;
+  Serial.println("water: enter");
+}
+
+void waterPageExit() {
+  if (!s_active) return;
+  s_active = false;
+  hwDisplayClearFrame();       // 把水擦干净，别的页面只覆盖中间 368×448
+  Serial.println("water: exit");
+}
+
+bool waterPageActive() { return s_active; }
+
+void waterPageTick(uint32_t nowMs) {
+  uint32_t dtMs = nowMs - s_lastMs;
+  if (dtMs > 120) dtMs = 120;          // 卡顿后不要追帧
+  s_lastMs = nowMs;
+
+  if (nowMs - s_lastImuMs >= IMU_MS) updateGravity(nowMs);
+
+  s_acc += (float)dtMs / 1000.0f;
+  int guard = 0;
+  while (s_acc >= STEP_S && guard++ < 24) {
+    stepSim(STEP_S);
+    s_acc -= STEP_S;
+  }
+
+  if (nowMs - s_lastPushMs < FRAME_MIN_MS) return;
+  s_lastPushMs = nowMs;
+  render();
+  hwDisplayPushFrame();
+}

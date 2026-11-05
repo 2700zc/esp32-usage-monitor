@@ -17,3 +17,9 @@
 #ifndef BOARD_HAS_AUTO_ROTATE
   #define BOARD_HAS_AUTO_ROTATE 0
 #endif
+
+// PWR 键是否还要听 AXP2101 的 PKEY 短按中断（2.16 的 GPIO16 那一路在电池
+// 供电时读不到按下，见 input.cpp）。其他板型的 PWR 走各自的键位，默认关闭。
+#ifndef BOARD_PWR_KEY_VIA_AXP
+  #define BOARD_PWR_KEY_VIA_AXP 0
+#endif

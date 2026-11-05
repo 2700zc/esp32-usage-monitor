@@ -143,6 +143,60 @@ void hwBorderAlertSetInternal(bool on) { s_borderAlertOn = on; }
 
 static const uint16_t BORDER_RED = 0xF800;
 
+// 480×480 物理帧缓冲（PSRAM）。普通页面把 184×224 画布 2× 上采样到中间的
+// 368×448；水波页直接按 480×480 自绘。两条路径共用这一块。
+static uint16_t* s_frameBuf = nullptr;
+
+static uint16_t* ensureFrame() {
+  if (!s_frameBuf) {
+    s_frameBuf = (uint16_t*)heap_caps_malloc(
+        LCD_W_PHYS * LCD_H_PHYS * sizeof(uint16_t),
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_frameBuf) { Serial.println("hwDisplay: frameBuf alloc failed"); return nullptr; }
+    memset(s_frameBuf, 0, LCD_W_PHYS * LCD_H_PHYS * sizeof(uint16_t));
+  }
+  return s_frameBuf;
+}
+
+uint16_t* hwDisplayFrame() { return ensureFrame(); }
+
+void hwDisplayClearFrame() {
+  uint16_t* fb = ensureFrame();
+  if (fb) memset(fb, 0, LCD_W_PHYS * LCD_H_PHYS * sizeof(uint16_t));
+}
+
+#if PUSH_TIMING
+static uint32_t s_tScaleUs = 0, s_tBlitUs = 0, s_tTotalUs = 0, s_tCount = 0;
+
+void hwDisplayTimingReset() { s_tScaleUs = s_tBlitUs = s_tTotalUs = s_tCount = 0; }
+
+void hwDisplayTimingPrint(const char* tag) {
+  if (!s_tCount) { Serial.printf("[push] %s: no samples\n", tag); return; }
+  const float n = (float)s_tCount;
+  Serial.printf("[push] %s n=%u  total=%.2fms  scale=%.2fms  blit=%.2fms\n",
+                tag, (unsigned)s_tCount,
+                s_tTotalUs / 1000.0f / n,
+                s_tScaleUs / 1000.0f / n,
+                s_tBlitUs / 1000.0f / n);
+}
+#endif
+
+void hwDisplayPushFrame() {
+  uint16_t* fb = ensureFrame();
+  if (!fb) return;
+#if PUSH_TIMING
+  const uint32_t t0 = micros();
+#endif
+  s_gfx->draw16bitRGBBitmap(0, 0, fb, LCD_W_PHYS, LCD_H_PHYS);
+#if PUSH_TIMING
+  const uint32_t t1 = micros();
+  s_tBlitUs  += t1 - t0;
+  s_tTotalUs += t1 - t0;
+  s_tCount++;
+#endif
+}
+
+
 void hwDisplayPush() {
 #ifdef DEBUG_SAFE_BOX
   // 1-px green outline at the logical safe-area boundary. Used to
@@ -159,14 +213,7 @@ void hwDisplayPush() {
   // 32-bit accumulators so one multiply-add handles both channels in parallel.
   // Weight is 5-bit (0..32); two successive blends (horizontal then vertical)
   // divide by 32×32 = 1024.
-  static uint16_t* s_frameBuf = nullptr;
-  if (!s_frameBuf) {
-    s_frameBuf = (uint16_t*)heap_caps_malloc(
-        LCD_W_PHYS * LCD_H_PHYS * sizeof(uint16_t),
-        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!s_frameBuf) { Serial.println("hwDisplay: frameBuf alloc failed"); return; }
-    memset(s_frameBuf, 0, LCD_W_PHYS * LCD_H_PHYS * sizeof(uint16_t));
-  }
+  if (!ensureFrame()) return;
   constexpr int DEST_W = BOARD_DISPLAY_DEST_W;
   constexpr int DEST_H = BOARD_DISPLAY_DEST_H;
   constexpr int OFF_X  = (LCD_W_PHYS - DEST_W) / 2;
@@ -175,6 +222,9 @@ void hwDisplayPush() {
   constexpr uint32_t SCALE_X = ((uint32_t)HW_W << 16) / DEST_W;
   constexpr uint32_t SCALE_Y = ((uint32_t)HW_H << 16) / DEST_H;
 
+#if PUSH_TIMING
+  uint32_t ts0 = micros();
+#endif
   if (DEST_W == HW_W * 2 && DEST_H == HW_H * 2) {
     // 2× 整数放大的快路径：每个源像素横向复制两次、整行再复制一次。通用双线性
     // 循环在这组参数下 fx/fy 恒为 0，结果完全相同，但每像素多花十几次乘加；
@@ -225,7 +275,19 @@ void hwDisplayPush() {
       }
     }
   }
+#if PUSH_TIMING
+  const uint32_t ts1 = micros();     // 上采样结束
+#endif
   s_gfx->draw16bitRGBBitmap(0, 0, s_frameBuf, LCD_W_PHYS, LCD_H_PHYS);
+#if PUSH_TIMING
+  {
+    const uint32_t ts2 = micros();   // 整帧 blit 返回
+    s_tScaleUs += ts1 - ts0;
+    s_tBlitUs  += ts2 - ts1;
+    s_tTotalUs += ts2 - ts0;
+    s_tCount++;
+  }
+#endif
 #else
 #if BOARD_DISPLAY_PUSH_STREAMED
   // Streamed 2× upscale: one continuous QSPI transaction.

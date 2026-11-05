@@ -79,6 +79,9 @@
 #define BOARD_BTN_THIRD            1
 #define BOARD_KEY1_ACTIVE_HIGH     1
 #define BOARD_HAS_KEY2             1
+// PWR 键同时挂到 AXP2101 的 PWRON 上：电池供电时 GPIO16 那一路读不到，
+// 用 PMIC 的 PKEY 短按中断补位（两路在 input.cpp 里去重）。
+#define BOARD_PWR_KEY_VIA_AXP      1
 
 // Credits page
 #define BOARD_MODEL_LINE1  "Waveshare ESP32-S3"

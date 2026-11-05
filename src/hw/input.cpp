@@ -66,6 +66,16 @@ bool hwInputInit() {
 #endif
 }
 
+#if BOARD_PWR_KEY_VIA_AXP
+// PWR 键在 2.16 上有两路信号：GPIO16（PWRON 经 BSS138 反相）和 AXP2101 自己
+// 的 PKEY 短按中断。电池供电时 GPIO16 这一路实测读不到按下（插 USB 才正常），
+// 但 PMIC 始终看得见这个键——设备就是靠它开关机的。两路都收，按时间戳去重：
+// GPIO 有边沿说明这一路是活的，1 秒内的 AXP 事件视为同一次按键，避免插 USB
+// 时一次点击算两下。
+static uint32_t s_pwrGpioEdgeMs = 0;
+static uint32_t s_pwrAxpPollMs  = 0;
+#endif
+
 static void scanKey1() {
   uint32_t now = millis();
 #if BOARD_KEY1_ACTIVE_HIGH
@@ -77,6 +87,23 @@ static void scanKey1() {
   s_a.wasReleased = !pressed && s_a.isPressed;
   if (s_a.wasPressed) s_a.pressedAt = now;
   s_a.isPressed = pressed;
+
+#if BOARD_PWR_KEY_VIA_AXP
+  if (s_a.wasPressed || s_a.wasReleased) s_pwrGpioEdgeMs = now;
+
+  // 20ms 轮一次 PMIC 状态寄存器：每帧都读会把 I2C 总线占满，50Hz 足够跟手。
+  // 开机 3 秒内的事件丢掉：那多半是开机时按住 PWR 留下的，别让它触发刷新。
+  if (now - s_pwrAxpPollMs >= 20) {
+    s_pwrAxpPollMs = now;
+    const bool hit = hwAxpPekeyShortPress();
+    if (hit && now >= 3000 && now - s_pwrGpioEdgeMs >= 1000) {
+      s_a.wasPressed  = true;
+      s_a.wasReleased = true;
+      s_a.pressedAt   = now;
+      Serial.println("pwr: axp");
+    }
+  }
+#endif
 }
 
 #if BOARD_HAS_KEY2

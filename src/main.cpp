@@ -7,6 +7,7 @@
 #include "opencode_client.h"
 #include "commandcode_client.h"
 #include "usage_display.h"
+#include "page_water.h"
 #include "hw/hw.h"
 #include "hw/net.h"
 #include "hw/gesture.h"
@@ -80,8 +81,8 @@ static volatile uint32_t s_netGen      = 0;   // 每次连上 WiFi +1，任务�
 // CommandCode → DeepSeek），实验性的按键页放最后。没配齐凭据的服务商不生成
 // 页面（只配了 DeepSeek 就仍是单页，滑动无效果）；页面开关关掉的同样不生成——
 // s_pages 同时驱动绘制和 60 秒抓取轮次，所以"不显示"天然等于"不再请求"。
-enum class Prov : uint8_t { Agent, Oc, Cc, Ds, Send };
-static Prov s_pages[5];
+enum class Prov : uint8_t { Agent, Oc, Cc, Ds, Send, Water };
+static Prov s_pages[6];
 static int  s_pageCount = 0;
 static int  s_page      = 0;
 
@@ -161,6 +162,7 @@ static void buildPages(const AppConfig& c) {
   if ((s_pageMask & PG_CC) && cfgCcReady(c)) s_pages[s_pageCount++] = Prov::Cc;
   if ((s_pageMask & PG_DS) && cfgDsReady(c)) s_pages[s_pageCount++] = Prov::Ds;
   if (s_pageMask & PG_SEND)                  s_pages[s_pageCount++] = Prov::Send;
+  if (s_pageMask & PG_WATER)                 s_pages[s_pageCount++] = Prov::Water;
   if (s_page >= s_pageCount) s_page = 0;
 }
 
@@ -472,6 +474,7 @@ static void usageNetTask(void*) {
       // 让状态最多滞后一分钟。按键页也没有要定时抓的数据。
       case Prov::Agent: break;
       case Prov::Send:  break;
+      case Prov::Water: break;
     }
     publishUsage();
     vTaskDelay(pdMS_TO_TICKS(USAGE_FETCH_GAP_MS));
@@ -493,6 +496,8 @@ static void drawCurrentPage(const char* ip, const char* netStatus) {
     case Prov::Cc: usageDisplayDrawCc(s_cc, ip, s_page, s_pageCount, netStatus); break;
     case Prov::Ds: usageDisplayDrawDs(s_ds, ip, s_page, s_pageCount, netStatus); break;
     case Prov::Send: usageDisplayDrawSend(s_agent, s_sendUi, ip, s_page, s_pageCount, netStatus); break;
+    // 水波页整页自绘到 480×480 帧缓冲，不走这里（见 loop 里的水页分支）
+    case Prov::Water: break;
   }
 }
 
@@ -506,6 +511,8 @@ static bool currentPageHasData() {
     case Prov::Ds: return s_ds.valid;
     // 按键页没有"缓存数据"一说：断网时也要留在这一页，按下去会明确报连不上
     case Prov::Send: return true;
+    // 水波页不需要网络，断网也留在这一页
+    case Prov::Water: return true;
   }
   return false;
 }
@@ -554,6 +561,16 @@ void setup() {
   spr.print("Booting...");
   hwDisplayPush();
 
+#if PUSH_TIMING
+  // 开机先量一轮：预热 10 次再统计 40 次（内容不变，屏幕上看不出差别）
+  for (int i = 0; i < 10; i++) hwDisplayPush();
+  hwDisplayTimingReset();
+  for (int i = 0; i < 40; i++) hwDisplayPush();
+  hwDisplayTimingPrint("boot");
+#endif
+
+  waterPageInit();
+
   s_dataMux = xSemaphoreCreateMutex();
   s_pageMask = pageMaskLoad();
   loadConfig(s_cfg);
@@ -590,6 +607,8 @@ void loop() {
   // 自动旋转。放在触摸之后、手势之前：方向一变，手势层会作废正在进行的滑动。
   // MADCTL 改向后面板会立刻把现有帧转过来，但主界面是按需重绘的，这里强制
   // 重画一次，顺带刷新时钟/状态文案。WiFi 配置页每帧都重画，不需要额外处理。
+  // 水波页必须让自动转屏保持工作：重力换算成画布坐标要靠当前屏幕方向，
+  // 冻结的话补偿会用"进页面那一刻"的旧方向，水会整体偏 90°/180°（实测过）。
   if (hwRotationPoll()) {
     s_drawnPage  = -1;
     s_lastDrawMs = 0;
@@ -624,6 +643,9 @@ void loop() {
   voiceInputHandleButton(!s_inWifiConfig && !s_inPageSettings);
   voiceInputTick();
   if (voiceInputActive()) {
+    // 语音界面走 2× 信箱，只覆盖中间 368×448；水波页是整页自绘的，留着会
+    // 在四周露出旧水纹。收掉它，语音结束后水页会重新 enter 铺满整屏。
+    if (waterPageActive()) waterPageExit();
     static uint32_t lastVoiceDraw = 0;
     if (lastVoiceDraw == 0 || millis() - lastVoiceDraw >= 100) {
       voiceInputDraw();
@@ -723,6 +745,8 @@ void loop() {
 
   // ── 页面开关 ──
   if (s_inPageSettings) {
+    // 进设置页前先把水波页收掉：它画到了信箱区外，设置页只覆盖中间 368×448
+    if (waterPageActive()) waterPageExit();
     PageSettingsEvent ev = pgNone;
     if (s_pgSkipTick) {
       // 双击的第二下就是进入设置页的那一下，跳过它，别立刻移动选择行
@@ -810,6 +834,22 @@ void loop() {
     return;
   }
 
+  // ── 水波页：整页自绘到 480×480 帧缓冲，不做 2× 上采样 ──
+  {
+    const bool isWater = (s_pageCount > 0 && s_pages[s_page] == Prov::Water);
+    if (isWater) {
+      if (!waterPageActive()) waterPageEnter(now);
+      waterPageTick(now);
+      s_drawnPage      = s_page;
+      s_drawnConnected = s_wifiConnected;
+      s_lastDrawMs     = now;
+      delay(1);
+      return;
+    }
+    // 离开水页要擦干净：那个页面画到了信箱区外，别的页面只覆盖中间 368×448
+    if (waterPageActive()) waterPageExit();
+  }
+
   // ── 按需重绘 ──
   // 以前每帧重绘 + 每帧推 480×480，就算没有网络请求也把主循环占满了。现在只有
   // 内容真的变了才画：翻页/数据更新/网络状态变化立即画，其余按 1 秒（状态页）
@@ -840,6 +880,22 @@ void loop() {
     s_drawnPage = s_page;
     s_drawnConnected = s_wifiConnected;
   }
+
+#if PUSH_TIMING
+  // 帧耗时实测：每 15 秒打一轮。画布内容不变，所以屏幕上看不出变化。
+  // 量完把 display.h 里的 PUSH_TIMING 改回 0 就恢复原样。
+  {
+    static uint32_t s_benchAt = 0;
+    if (s_benchAt == 0) s_benchAt = now + 15000;
+    if ((int32_t)(now - s_benchAt) >= 0) {
+      s_benchAt = now + 15000;
+      for (int i = 0; i < 5; i++) hwDisplayPush();
+      hwDisplayTimingReset();
+      for (int i = 0; i < 25; i++) hwDisplayPush();
+      hwDisplayTimingPrint("loop");
+    }
+  }
+#endif
 
   delay(5);
 }

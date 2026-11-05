@@ -11,7 +11,8 @@ enum : uint8_t {
   PG_CC    = 1u << 2,
   PG_DS    = 1u << 3,
   PG_SEND  = 1u << 4,   // 按键页（实验性），默认关闭
-  PG_ALL     = 0x1F,
+  PG_WATER = 1u << 5,   // 水波页（实验性，加速度计驱动），默认关闭
+  PG_ALL     = 0x3F,
   // 缺省值：老设备升级后行为不变，实验性页面要手动打开才出现
   PG_DEFAULT = PG_AGENT | PG_OC | PG_CC | PG_DS,
 };

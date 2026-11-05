@@ -22,16 +22,16 @@ static const uint16_t C_WARN  = 0xFD20;
 static const int UI_M  = 4;
 static const int UI_CW = 176;
 
-// 五个页面开关 + 一行「WiFi 配置」+ 一行「完成」。6 行把行高/间距压到
-// 21/22：最后一行底边 171，「完成」176..202，提示行 214，224 高的画布放得下。
-static const int ROW_Y0    = 40;
-static const int ROW_H     = 21;
-static const int ROW_PITCH = 22;
-static const int ROW_COUNT = 6;
-static const int TOGGLE_COUNT = 5;   // 前 5 行是页面开关，最后一行是 WiFi 入口
-static const int DONE_SEL  = 6;
-static const int DONE_Y    = 176;
-static const int DONE_H    = 26;
+// 六个页面开关 + 一行「WiFi 配置」+ 一行「完成」。7 行把行高/间距压到
+// 19/20：最后一行 159..178，「完成」182..205，提示行 219，224 高的画布放得下。
+static const int ROW_Y0    = 39;
+static const int ROW_H     = 19;
+static const int ROW_PITCH = 20;
+static const int ROW_COUNT = 7;
+static const int TOGGLE_COUNT = 6;   // 前 6 行是页面开关，最后一行是 WiFi 入口
+static const int DONE_SEL  = 7;
+static const int DONE_Y    = 182;
+static const int DONE_H    = 23;
 
 static const char* PAGES_NVS_NS = "pages";
 
@@ -50,6 +50,7 @@ static const RowDef ROWS[ROW_COUNT] = {
   { "CommandCode",  0x044F, PG_CC,    ROW_TOGGLE },  // #00897b
   { "DeepSeek",     0x4C7F, PG_DS,    ROW_TOGGLE },  // #4C8DFF
   { "按键页",       0xFFE0, PG_SEND,  ROW_TOGGLE },  // 实验性：IO18 短按回车 / 长按 Esc
+  { "水波页",       0x37FF, PG_WATER, ROW_TOGGLE },  // 实验性：加速度计驱动的水箱
   { "WiFi 配置",    0x4C7F, 0,        ROW_WIFI   },  // 进入 WiFi 配置界面
 };
 
@@ -131,13 +132,13 @@ void pageSettingsDraw(const PageSettings& s, const AppConfig& cfg) {
       spr.setTextColor(C_WARN);
       spr.setCursor(UI_M + UI_CW - 68, y + 15);
       spr.print("未配置");
-    } else if (ROWS[i].bit == PG_SEND) {
+    } else if (ROWS[i].bit == PG_SEND || ROWS[i].bit == PG_WATER) {
       spr.setTextColor(C_WARN);
       spr.setCursor(UI_M + UI_CW - 56, y + 15);
       spr.print("实验");
     }
     if (toggle) {
-      drawSwitch(UI_M + UI_CW - 30, y + 5, on, ROWS[i].accent);
+      drawSwitch(UI_M + UI_CW - 30, y + 4, on, ROWS[i].accent);
     } else {
       // WiFi 行不是开关：右侧写「进入」，BOOT 打开配置界面
       spr.setTextColor(C_TEXT2);
@@ -158,7 +159,7 @@ void pageSettingsDraw(const PageSettings& s, const AppConfig& cfg) {
 
   spr.setFont(u8g2_font_wqy12_t_gb2312b);
   spr.setTextColor(C_TEXT2);
-  spr.setCursor(UI_M, 214);
+  spr.setCursor(UI_M, 219);
   spr.print("PWR/IO18 选择  BOOT 确认");
 }
 
