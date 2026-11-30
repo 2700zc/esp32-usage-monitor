@@ -1,4 +1,5 @@
 #include "usage_display.h"
+#include "agent_face.h"
 #include "hw/display.h"
 #include <Arduino.h>
 #include <cstdio>
@@ -23,6 +24,9 @@ static const uint16_t COL_OC      = 0x1BBA;  // #1976d2 OpenCode Go
 static const uint16_t COL_CC      = 0x044F;  // #00897b CommandCode
 static const uint16_t COL_AGENT   = 0x8AFE;  // #8B5CF6 Agent 状态页
 static const uint16_t COL_GREEN   = 0x2E6E;  // #2ECC71 思考完成
+static const uint16_t COL_SEND    = 0xFFE0;  // #FFE000 按键页的 Enter
+static const uint16_t COL_ESC     = 0xFD20;  // #FFA020 按键页的 Esc
+static const uint16_t COL_RALT    = 0x4C7F;  // #4C8DFF 按键页的右 Alt
 
 // 画布 184×224（2× 放大到物理 480×480）；边距 4 = 物理 8px，卡片几乎铺满
 static const int UI_M  = 4;
@@ -159,13 +163,17 @@ static void drawStatusBar(const char* ip) {
 }
 
 // 页码圆点，当前页高亮。单页不画。
-static void drawPageDots(int page, int count) {
+static void drawPageDotsAt(int page, int count, int y) {
   if (count <= 1) return;
-  const int pitch = 7, r = 2, y = 208;
+  const int pitch = 7, r = 2;
   int width = (count - 1) * pitch + (2 * r + 1);
   int x0 = (HW_W - width) / 2 + r;
-  for (int i = 0; i < count; i++)
+  for (int i = 0; i < count; ++i)
     spr.fillCircle(x0 + i * pitch, y, r, i == page ? COL_TEXT : COL_DOT_OFF);
+}
+
+static void drawPageDots(int page, int count) {
+  drawPageDotsAt(page, count, 208);
 }
 
 // 页头：品牌点 + 服务商名 + 右上时间 + 副标题
@@ -544,6 +552,52 @@ void usageDisplayDrawAgent(const AgentStatus& data, const char* ip, int page, in
     return;
   }
 
+  // 有效且已知的状态优先显示表情。解压/分配失败时清掉残留，继续走下面的
+  // 原三卡片布局，保证任何异常都有可读的文字回退。
+  if (agentFaceCanRender(data.state)) {
+    if (agentFaceDraw(spr, 12, 40, data.state, millis())) {
+      char faceSub[64], faceSubFitted[64], faceAge[16], faceLabel[16];
+      formatAgeShort(faceAge, sizeof(faceAge), data.ageSec);
+      const char* stateLabel = agentStateLabel(data.state, faceLabel, sizeof(faceLabel));
+      snprintf(faceSub, sizeof(faceSub), "%s · %s", stateLabel, faceAge);
+      if (data.activeSessions > 1) {
+        size_t used = strlen(faceSub);
+        snprintf(faceSub + used, sizeof(faceSub) - used, " · %u 个会话", data.activeSessions);
+      }
+      fitText(faceSubFitted, sizeof(faceSubFitted), faceSub, 174);
+      drawHeaderStatus("Agent", COL_AGENT, faceSubFitted, reason, data.fetchedAt);
+      drawPageDotsAt(page, pageCount, 15);
+
+      const bool showWifi = ip && ip[0];
+      if (showWifi) drawWifiIcon(UI_M, 207);
+      spr.setFont(u8g2_font_wqy12_t_gb2312b);
+      spr.setTextColor(agentStateColor(data.state));
+      const int stateX = UI_M + (showWifi ? 20 : 0);
+      spr.setCursor(stateX, 213);
+      spr.print(stateLabel);
+
+      const char* detail = data.project;
+      if ((strcmp(data.state, "tool") == 0 || strcmp(data.state, "waiting") == 0) &&
+          data.action[0]) {
+        detail = data.action;
+      } else if (strcmp(data.state, "tool") == 0 && data.tool[0]) {
+        detail = data.tool;
+      }
+      const int stateWidth = textWidth(stateLabel, 12, 1);
+      const int maxDetailW = UI_M + UI_CW - (stateX + stateWidth + 8);
+      if (maxDetailW > 12) {
+        char detailBuf[80];
+        fitText(detailBuf, sizeof(detailBuf), detail[0] ? detail : "--", maxDetailW);
+        const int detailWidth = textWidth(detailBuf, 12, 1);
+        spr.setTextColor(COL_TEXT2);
+        spr.setCursor(UI_M + UI_CW - detailWidth, 213);
+        spr.print(detailBuf);
+      }
+      return;
+    }
+    spr.fillScreen(COL_BG);
+  }
+
   char sub[48], age[16];
   formatAgeShort(age, sizeof(age), data.ageSec);
   snprintf(sub, sizeof(sub), "状态 · %s", age);
@@ -586,20 +640,108 @@ void usageDisplayDrawAgent(const AgentStatus& data, const char* ip, int page, in
   drawStatusBar(ip);
 }
 
-void usageDisplayDrawEmpty(const char* ip) {
+void usageDisplayDrawEmpty(const char* ip, bool pagesOff) {
   spr.fillScreen(COL_BG);
-  drawHeader("用量监控", COL_TEXT2, "未配置服务商", COL_TEXT2);
+  drawHeader("用量监控", COL_TEXT2, pagesOff ? "所有页面已关闭" : "未配置服务商", COL_TEXT2);
   drawGradCard(76, 104, 0x220D, 0x0883);
   spr.setFont(u8g2_font_wqy16_t_gb2312b);
   spr.setTextColor(COL_TEXT);
   spr.setCursor(UI_M + 16, 106);
-  spr.print("还没有凭据");
+  spr.print(pagesOff ? "页面都关了" : "还没有凭据");
   spr.setFont(u8g2_font_wqy12_t_gb2312b);
   spr.setTextColor(COL_TEXT2);
   spr.setCursor(UI_M + 16, 134);
-  spr.print("编辑 data/config.json");
+  spr.print(pagesOff ? "双击 PWR" : "编辑 data/config.json");
   spr.setCursor(UI_M + 16, 156);
-  spr.print("再执行 uploadfs");
+  spr.print(pagesOff ? "打开页面开关" : "再执行 uploadfs");
   drawPageDots(0, 1);
+  drawStatusBar(ip);
+}
+
+// ── 按键页（实验性）──
+
+static void drawCentered(const char* s, int y, int size, uint16_t color) {
+  spr.setFont(u8g2_font_wqy12_t_gb2312b);
+  spr.setTextSize(size);
+  spr.setTextColor(color);
+  spr.setCursor((HW_W - textWidth(s, 12, size)) / 2, y);
+  spr.print(s);
+  spr.setTextSize(1);
+}
+
+void usageDisplayDrawSend(const AgentStatus& bridge, const SendUiState& ui,
+                          const char* ip, int page, int pageCount, const char* netStatus) {
+  spr.fillScreen(COL_BG);
+
+  // 页头只显示桥接状态：BOOT 的右 Alt 映射已经改成语音输入。
+  const char* bri;
+  uint16_t    briColor;
+  if (netStatus) {
+    bri = netStatus;                        briColor = COL_RED;
+  } else if (bridge.valid && bridge.lastError == agErrOk) {
+    bri = "桥接已连";                       briColor = COL_GREEN;
+  } else if (bridge.lastError == agErrSearching) {
+    bri = "找桥接";                         briColor = COL_TEXT2;
+  } else if (bridge.lastError == agErrNotFound) {
+    bri = "桥接未找到";                     briColor = COL_AMBER;
+  } else {
+    bri = "桥接未连";                       briColor = COL_RED;
+  }
+  drawHeader("按键", COL_SEND, bri, briColor);
+
+  // 三行按键说明：按键是物理键，触摸只负责显示。
+  static const char* const ROW_KEY[3] = { "IO18 短按", "IO18 长按", "BOOT 短按" };
+  static const char* const ROW_ACT[3] = { "回车", "Esc", "语音输入" };
+  static const uint16_t    ROW_COL[3] = { COL_SEND, COL_ESC, COL_GREEN };
+  for (int i = 0; i < 3; i++) {
+    const int y = 44 + i * 32;
+    spr.fillRoundRect(UI_M, y, UI_CW, 28, 6, COL_CARD);
+    spr.setFont(u8g2_font_wqy12_t_gb2312b);
+    spr.setTextColor(COL_TEXT2);
+    spr.setCursor(UI_M + 10, y + 18);
+    spr.print(ROW_KEY[i]);
+    int w = textWidth(ROW_ACT[i], 12, 1);
+    spr.setTextColor(ROW_COL[i]);
+    spr.setCursor(UI_M + UI_CW - 10 - w, y + 18);
+    spr.print(ROW_ACT[i]);
+  }
+
+  // 最近一次结果。--result = -1 表示这次开机还没按过。
+  char line[44];
+  uint16_t color = COL_TEXT2;
+  if (ui.busy) {
+    static const char* const BUSY[3] = { "正在发送回车…", "正在按 Esc…", "正在按右 Alt…" };
+    strlcpy(line, BUSY[ui.busyAction >= 0 && ui.busyAction < 3 ? ui.busyAction : 0],
+            sizeof(line));
+    color = COL_AMBER;
+  } else if (ui.result < 0) {
+    strlcpy(line, "还没按过键", sizeof(line));
+  } else {
+    const char* text;
+    switch ((AgActCode)ui.result) {
+      case agActOk:
+        text = ui.lastAction == 2 ? "已按右 Alt"
+             : ui.lastAction == 1 ? "已按 Esc" : "已发送回车";
+        color = COL_GREEN; break;
+      case agActNoToken:    text = "未配置 act_token";   color = COL_AMBER; break;
+      case agActNoHost:     text = "还没找到桥接";       color = COL_AMBER; break;
+      case agActNetwork:    text = "连不上桥接";         color = COL_RED;   break;
+      case agActDenied:     text = "令牌不对/未启用";    color = COL_AMBER; break;
+      case agActForeground: text = "前台不是 ZCode";     color = COL_AMBER; break;
+      case agActNoEdit:     text = "找不到输入框";       color = COL_AMBER; break;
+      case agActOldBridge:  text = "桥接版本太旧";       color = COL_AMBER; break;
+      default:              text = "发送失败";           color = COL_RED;   break;
+    }
+    // 这一页按 10 秒兜底重绘，所以只给"分钟"粒度。
+    uint32_t sec = (millis() - ui.atMs) / 1000;
+    if (sec < 60) snprintf(line, sizeof(line), "%s", text);
+    else          snprintf(line, sizeof(line), "%s · %lu分前", text,
+                           (unsigned long)(sec / 60));
+  }
+  drawCentered(line, 154, 1, color);
+  drawCentered("IO18 在任意页面生效", 172, 1, COL_TEXT2);
+  drawCentered("BOOT 短按语音 · 长按清空", 189, 1, COL_TEXT2);
+
+  drawPageDots(page, pageCount);
   drawStatusBar(ip);
 }

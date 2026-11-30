@@ -46,7 +46,12 @@ bool hwPowerInit() {
   // AXP2101::enableIRQ() takes chip-specific bit positions, not the
   // cross-chip XPOWERS_PWR_BTN_* enums (which would write the wrong
   // INTEN register).
-  s_pmu.enableIRQ(XPOWERS_AXP2101_PKEY_SHORT_IRQ | XPOWERS_AXP2101_PKEY_LONG_IRQ);
+  uint64_t irqs = XPOWERS_AXP2101_PKEY_SHORT_IRQ | XPOWERS_AXP2101_PKEY_LONG_IRQ;
+#if BOARD_PWR_KEY_VIA_AXP
+  // 2.16 的 PWR 键用原始边沿：短按事件在快速两连击时可能只报一次。
+  irqs |= XPOWERS_AXP2101_PKEY_NEGATIVE_IRQ | XPOWERS_AXP2101_PKEY_POSITIVE_IRQ;
+#endif
+  s_pmu.enableIRQ(irqs);
   s_pmu.clearIrqStatus();
   return true;
 }
@@ -82,6 +87,14 @@ bool hwAxpPekeyLongPress() {
   bool hit = s_pmu.isPekeyLongPressIrq();
   if (hit) s_pmu.clearIrqStatus();
   return hit;
+}
+
+bool hwAxpPekeyEdges(bool& pressed, bool& released) {
+  s_pmu.getIrqStatus();
+  pressed  = s_pmu.isPekeyNegativeIrq();
+  released = s_pmu.isPekeyPositiveIrq();
+  if (pressed || released) s_pmu.clearIrqStatus();
+  return pressed || released;
 }
 
 XPowersPMU* hwPmuRef() { return &s_pmu; }

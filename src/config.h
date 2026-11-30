@@ -15,6 +15,9 @@ struct AppConfig {
   char agent_url[96];        // Agent 状态桥接地址，形如 http://192.168.1.10:8787/agent
                              // （PC 上跑 tools/agent-bridge/bridge.py，启动时会打印
                              // 这一行，直接粘过来即可）
+  char act_token[64];        // 按键页（实验性）的写接口令牌，必须与 PC 上
+                             // tools/agent-bridge/act.token（或 --act-token）一致。
+                             // 只允许 [A-Za-z0-9_-]{8,64}，因为设备把它拼进 URL。
   bool valid;                // 至少配置了一个服务商
 };
 
@@ -27,8 +30,9 @@ inline bool cfgOcReady(const AppConfig& c) {
 }
 inline bool cfgCcReady(const AppConfig& c) { return c.cc_cookie[0] != 0; }
 inline bool cfgDsReady(const AppConfig& c) { return c.ds_token[0] != 0; }
-// 状态页总是存在：板子会在局域网里自己广播找桥接，所以不填 agent_url 也能用；
-// 填了则先用它，取不到再退回发现（换电脑/换 IP 时不用重刷文件系统）。
+// 状态页只依赖开关（不依赖凭据）：板子会在局域网里自己广播找桥接，所以不填
+// agent_url 也能用；填了则先用它，取不到再退回发现（换电脑/换 IP 时不用重刷
+// 文件系统）。是否显示由 page_settings 的 PG_AGENT 位决定，见 buildPages()。
 inline bool cfgAgentReady(const AppConfig&) { return true; }
 
 // 复制并去掉首尾空白。手写 JSON 时很容易在值前后留下空格或换行，而" "是非空
@@ -84,6 +88,7 @@ inline bool loadConfig(AppConfig& cfg) {
   stripCarets(cfg.oc_cookie);
   copyTrimmed(cfg.cc_cookie,       sizeof(cfg.cc_cookie),       doc["cc_cookie"]       | "");
   copyTrimmed(cfg.agent_url,       sizeof(cfg.agent_url),       doc["agent_url"]       | "");
+  copyTrimmed(cfg.act_token,       sizeof(cfg.act_token),       doc["act_token"]       | "");
   cfg.valid = cfgOcReady(cfg) || cfgCcReady(cfg) || cfgDsReady(cfg) || cfgAgentReady(cfg);
   return true;
 }

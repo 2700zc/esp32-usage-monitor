@@ -1,14 +1,19 @@
 #define spr (*hwCanvas())
 
 #include "config.h"
+#include "page_settings.h"
+#include "agent_face.h"
 #include "agent_client.h"
 #include "deepseek_client.h"
 #include "opencode_client.h"
 #include "commandcode_client.h"
 #include "usage_display.h"
+#include "page_water.h"
+#include "page_saver.h"
 #include "hw/hw.h"
 #include "hw/net.h"
 #include "hw/gesture.h"
+#include "voice_input.h"
 #include "wifi_config.h"
 #include <WiFi.h>
 #include <WiFiUdp.h>
@@ -27,6 +32,11 @@ static const uint16_t MAIN_YELLOW = 0xFFE0;
 static const uint32_t REFRESH_ROUND_MS   = 60000;
 static const uint32_t USAGE_FETCH_GAP_MS = 500;
 static const uint32_t CONNECT_TIMEOUT_MS = 10000;  // 自动连接 10 秒超时
+// PWR 双击进页面设置：第一下先挂起，等这么久没有第二下才按「刷新」结算。
+// 400ms 足够双击，也把刷新的延迟压在人几乎察觉不到的范围。
+static const uint32_t PWR_DOUBLE_MS      = 400;
+// 按键页：IO18 按住这么久 = Esc，短按 = 回车
+static const uint32_t KEY_ACTION_HOLD_MS = 700;
 
 // Agent 状态页的节奏与上面那轮无关：用量一分钟一变，状态一秒一变。局域网里的
 // 小请求只要几十毫秒；桥接不在时它最多阻塞 1.2 秒，但阻塞的是后台任务。
@@ -34,6 +44,7 @@ static const uint32_t AGENT_POLL_MS     = 1000;
 static const uint32_t AGENT_POLL_MAX_MS = 30000;  // 桥接不在时最长退避到这个间隔
 // 桥接在状态变化时直接推到这个端口（要跟 bridge.py 的 --udp-port 一致）
 static const uint16_t AGENT_UDP_PORT    = 8788;
+static const uint32_t AGENT_FACE_FRAME_MS = 66;  // 15 FPS；只影响 Agent 表情页
 
 // 发现节奏：没找到时按 2/4/8/16/32 秒退避着喊，找到后每 60 秒确认一次
 // （PC 换了 IP 也能跟上）。扫段的每帧发送量限制它别把一帧撑爆。
@@ -70,12 +81,31 @@ static volatile bool     s_cmdProbeNow = false;
 static volatile uint32_t s_netGen      = 0;   // 每次连上 WiFi +1，任务据此重绑 UDP
 
 // 页面顺序：Agent 状态在最前，其余三家与 TokenHub 一致（OpenCode Go →
-// CommandCode → DeepSeek）。没配齐凭据的服务商不生成页面（只配了 DeepSeek
-// 就仍是单页，滑动无效果）。
-enum class Prov : uint8_t { Agent, Oc, Cc, Ds };
-static Prov s_pages[4];
+// CommandCode → DeepSeek），实验性的按键页放最后。没配齐凭据的服务商不生成
+// 页面（只配了 DeepSeek 就仍是单页，滑动无效果）；页面开关关掉的同样不生成——
+// s_pages 同时驱动绘制和 60 秒抓取轮次，所以"不显示"天然等于"不再请求"。
+enum class Prov : uint8_t { Agent, Oc, Cc, Ds, Send, Water, Saver };
+static Prov s_pages[7];
 static int  s_pageCount = 0;
 static int  s_page      = 0;
+
+// 页面开关（NVS 持久化）。隐藏的服务商从 s_pages 里消失，用量任务就不会再
+// 抓它；Agent 任务另有开关判断，见 agentNetTask。
+static uint8_t  s_pageMask      = PG_DEFAULT;
+static bool     s_inPageSettings = false;
+static PageSettings s_pgSettings;
+static int8_t   s_pgDrawnSel  = -1;   // 设置页按需重绘：选择/开关变了或超时才画
+static uint8_t  s_pgDrawnMask = 0xFF;
+static uint32_t s_pgDrawMs    = 0;
+// 设置页入口（PWR 双击）：第一下挂起，第二下落在窗口内才算双击。
+static bool     s_pwrClickPending = false;
+static uint32_t s_pwrLastClickMs  = 0;
+// 双击的第二下和"进入设置页"发生在同一帧：跳过这一帧的 tick，
+// 否则那一下会立刻把选择行往下移。
+static bool     s_pgSkipTick      = false;
+// IO18（按键页）：这次按下是否从普通页面开始、是否已经结算成长按
+static bool     s_keyArmed     = false;
+static bool     s_keyLongDone  = false;
 
 // ── Agent 发现/轮询状态（只在 agentNetTask 里读写）──
 static WiFiUDP  s_agentUdp;
@@ -112,6 +142,8 @@ static DeepSeekUsage     s_netDs;
 
 static volatile bool s_wifiConnected = false;
 static volatile bool s_inWifiConfig  = false;
+// WiFi 配置是从设置页进来的吗？是的话退出后回到设置页，而不是主界面。
+static bool          s_wifiReturnSettings = false;
 static uint32_t      s_wifiConnStart = 0;  // 自动连接开始时刻；0 = 未在自动连接
 static WfConfig      s_wfCfg;
 
@@ -120,14 +152,21 @@ static uint32_t s_lastDrawMs      = 0;
 static int      s_drawnPage       = -1;
 static bool     s_drawnConnected  = false;
 
+// 按键页的状态：物理键触发 -> 同步发一次请求 -> 显示结果。没有后台任务，
+// 因为这是用户主动触发的一次性动作，结果必须和这次按下一一对应。
+static SendUiState s_sendUi = { false, 0, -1, 0, 0 };
+
 static void buildPages(const AppConfig& c) {
   s_pageCount = 0;
   // 状态页放第一页：它是唯一"此刻正在发生"的一页，开机默认停在它上面才有意义
   // （另外三页都是用量汇总，早一分钟晚一分钟看到没区别）。
-  if (cfgAgentReady(c)) s_pages[s_pageCount++] = Prov::Agent;
-  if (cfgOcReady(c)) s_pages[s_pageCount++] = Prov::Oc;
-  if (cfgCcReady(c)) s_pages[s_pageCount++] = Prov::Cc;
-  if (cfgDsReady(c)) s_pages[s_pageCount++] = Prov::Ds;
+  if (s_pageMask & PG_AGENT)                s_pages[s_pageCount++] = Prov::Agent;
+  if ((s_pageMask & PG_OC) && cfgOcReady(c)) s_pages[s_pageCount++] = Prov::Oc;
+  if ((s_pageMask & PG_CC) && cfgCcReady(c)) s_pages[s_pageCount++] = Prov::Cc;
+  if ((s_pageMask & PG_DS) && cfgDsReady(c)) s_pages[s_pageCount++] = Prov::Ds;
+  if (s_pageMask & PG_SEND)                  s_pages[s_pageCount++] = Prov::Send;
+  if (s_pageMask & PG_WATER)                 s_pages[s_pageCount++] = Prov::Water;
+  if (s_pageMask & PG_SAVER)                 s_pages[s_pageCount++] = Prov::Saver;
   if (s_page >= s_pageCount) s_page = 0;
 }
 
@@ -322,6 +361,7 @@ static void agentNetTask(void*) {
       vTaskDelay(pdMS_TO_TICKS(100));
       continue;
     }
+    // 语音输入也要用桥接地址，所以发现/轮询不再随页面开关停止。
     if (lastGen != s_netGen) {
       lastGen = s_netGen;
       startAgentNet();
@@ -435,8 +475,11 @@ static void usageNetTask(void*) {
       case Prov::Cc: ccFetch(s_netCc, s_cfg.cc_cookie); break;
       case Prov::Ds: dsFetchToday(s_netDs, s_cfg.ds_token); break;
       // 状态页不进 60 秒轮次：它按秒更新（见 agentNetTask），塞进轮次里只会
-      // 让状态最多滞后一分钟。
+      // 让状态最多滞后一分钟。按键页也没有要定时抓的数据。
       case Prov::Agent: break;
+      case Prov::Send:  break;
+      case Prov::Water: break;
+      case Prov::Saver: break;   // 屏保页不取数据，时间是本机的
     }
     publishUsage();
     vTaskDelay(pdMS_TO_TICKS(USAGE_FETCH_GAP_MS));
@@ -449,7 +492,7 @@ static void usageNetTask(void*) {
 // 优先级高于数据自带的 lastError。
 static void drawCurrentPage(const char* ip, const char* netStatus) {
   if (s_pageCount == 0) {
-    usageDisplayDrawEmpty(ip);
+    usageDisplayDrawEmpty(ip, (s_pageMask & PG_ALL) == 0);
     return;
   }
   switch (s_pages[s_page]) {
@@ -457,6 +500,10 @@ static void drawCurrentPage(const char* ip, const char* netStatus) {
     case Prov::Oc: usageDisplayDrawOc(s_oc, ip, s_page, s_pageCount, netStatus); break;
     case Prov::Cc: usageDisplayDrawCc(s_cc, ip, s_page, s_pageCount, netStatus); break;
     case Prov::Ds: usageDisplayDrawDs(s_ds, ip, s_page, s_pageCount, netStatus); break;
+    case Prov::Send: usageDisplayDrawSend(s_agent, s_sendUi, ip, s_page, s_pageCount, netStatus); break;
+    // 水波页 / 屏保页整页自绘到 480×480 帧缓冲，不走这里（见 loop 里的整页分支）
+    case Prov::Water: break;
+    case Prov::Saver: break;
   }
 }
 
@@ -468,12 +515,52 @@ static bool currentPageHasData() {
     case Prov::Oc: return s_oc.valid;
     case Prov::Cc: return s_cc.valid;
     case Prov::Ds: return s_ds.valid;
+    // 按键页没有"缓存数据"一说：断网时也要留在这一页，按下去会明确报连不上
+    case Prov::Send: return true;
+    // 水波页 / 屏保页不需要网络，断网也留在这一页
+    case Prov::Water: return true;
+    case Prov::Saver: return true;
   }
   return false;
 }
 
+// 物理键触发一次动作（0=回车，1=Esc，2=右 Alt）。enter 在桥接侧要先聚焦
+// 输入框，Esc / 右 Alt 直接注入。请求期间主循环会被占住，所以当前正停在
+// 按键页时先把"正在发送"画出来；在别的页面就不打断那一页，结果留在按键页上。
+static void sendAction(int8_t action) {
+  static const char* const NAMES[3] = { "enter", "esc", "ralt" };
+  if (action < 0 || action > 2) action = 0;
+  const bool connected = s_wifiConnected;
+  String ip = connected ? WiFi.localIP().toString() : String();
+  const bool onPage = (s_pageCount > 0 && s_pages[s_page] == Prov::Send);
+
+  s_sendUi.busy       = true;
+  s_sendUi.busyAction = action;
+  if (onPage) {
+    drawCurrentPage(ip.c_str(), connected ? nullptr : "网络断开");
+    hwDisplayPush();
+  }
+
+  int httpStatus = 0;
+  AgActCode rc = connected
+                   ? agSendAct(NAMES[action], s_agentHost, s_agentPort,
+                               s_cfg.act_token, httpStatus)
+                   : agActNetwork;
+
+  s_sendUi.busy       = false;
+  s_sendUi.result     = (int8_t)rc;
+  s_sendUi.lastAction = action;
+  s_sendUi.atMs       = millis();
+  if (onPage) s_lastDrawMs = 0;   // 让按需重绘块立刻画出结果
+  Serial.printf("act: %s %s (http=%d, bridge=%s:%u)\n", NAMES[action],
+                agActName(rc), httpStatus, s_agentHost[0] ? s_agentHost : "-",
+                (unsigned)s_agentPort);
+}
+
 void setup() {
   hwInit();
+  agentFaceInit();
+  voiceInputInit();
 
   spr.fillScreen(MAIN_BG);
   spr.setFont(u8g2_font_wqy16_t_gb2312b);
@@ -482,13 +569,27 @@ void setup() {
   spr.print("Booting...");
   hwDisplayPush();
 
+#if PUSH_TIMING
+  // 开机先量一轮：预热 10 次再统计 40 次（内容不变，屏幕上看不出差别）
+  for (int i = 0; i < 10; i++) hwDisplayPush();
+  hwDisplayTimingReset();
+  for (int i = 0; i < 40; i++) hwDisplayPush();
+  hwDisplayTimingPrint("boot");
+#endif
+
+  waterPageInit();
+
   s_dataMux = xSemaphoreCreateMutex();
+  s_pageMask = pageMaskLoad();
   loadConfig(s_cfg);
   buildPages(s_cfg);
   agentSeedFromConfig();
-  Serial.printf("boot: %d page(s) ready (agent=%d oc=%d cc=%d ds=%d)\n",
-                s_pageCount, (int)cfgAgentReady(s_cfg), (int)cfgOcReady(s_cfg),
-                (int)cfgCcReady(s_cfg), (int)cfgDsReady(s_cfg));
+  Serial.printf("boot: %d page(s), mask=0x%02X (agent=%d oc=%d cc=%d ds=%d send=%d)\n",
+                s_pageCount, s_pageMask, (int)cfgAgentReady(s_cfg), (int)cfgOcReady(s_cfg),
+                (int)cfgCcReady(s_cfg), (int)cfgDsReady(s_cfg),
+                (int)((s_pageMask & PG_SEND) != 0));
+  // token 只报有没有，绝不打印内容
+  Serial.printf("boot: act_token %s\n", s_cfg.act_token[0] ? "configured" : "missing");
 
   // 网络请求全部放在 core 0 的后台任务里；loop() 只负责触摸和绘制。
   if (xTaskCreatePinnedToCore(agentNetTask, "agent_net", 8192, nullptr, 1, nullptr, 0) != pdPASS)
@@ -514,9 +615,12 @@ void loop() {
   // 自动旋转。放在触摸之后、手势之前：方向一变，手势层会作废正在进行的滑动。
   // MADCTL 改向后面板会立刻把现有帧转过来，但主界面是按需重绘的，这里强制
   // 重画一次，顺带刷新时钟/状态文案。WiFi 配置页每帧都重画，不需要额外处理。
+  // 水波页必须让自动转屏保持工作：重力换算成画布坐标要靠当前屏幕方向，
+  // 冻结的话补偿会用"进页面那一刻"的旧方向，水会整体偏 90°/180°（实测过）。
   if (hwRotationPoll()) {
     s_drawnPage  = -1;
     s_lastDrawMs = 0;
+    s_pgDrawMs   = 0;     // 设置页下一帧重画（旋转后整个内容方向变了）
   }
 
   if (!s_wifiConnected) {
@@ -526,7 +630,7 @@ void loop() {
       startNtp();
       s_netGen++;
       s_cmdRefresh = true;       // 连上就立刻刷一轮用量
-    } else if (s_wifiConnStart != 0 && !s_inWifiConfig &&
+    } else if (s_wifiConnStart != 0 && !s_inWifiConfig && !s_inPageSettings &&
                millis() - s_wifiConnStart >= CONNECT_TIMEOUT_MS) {
       // 自动连接超时：回到 WiFi 配置界面重新选择
       Serial.println("wifi: auto-connect timeout, entering setup");
@@ -538,6 +642,31 @@ void loop() {
     s_wifiConnected = false;
     WiFi.reconnect();
     s_wifiConnStart = millis();  // 断线重连也按 10 秒超时处理
+  }
+
+  // ── 语音输入（BOOT）──
+  // 主界面按 BOOT 开始/结束录音；设置页和 WiFi 配置页里 BOOT 仍归那些
+  // 页面使用。录音/上传期间接管整块屏幕。
+  voiceInputSetServer(s_agentHost, s_agentPort, s_cfg.act_token, s_wifiConnected);
+  voiceInputHandleButton(!s_inWifiConfig && !s_inPageSettings);
+  voiceInputTick();
+  if (voiceInputActive()) {
+    // 语音界面走 2× 信箱，只覆盖中间 368×448；水波页是整页自绘的，留着会
+    // 在四周露出旧水纹。收掉它，语音结束后水页会重新 enter 铺满整屏。
+    if (waterPageActive()) waterPageExit();
+    if (saverPageActive()) saverPageExit();
+    static uint32_t lastVoiceDraw = 0;
+    if (lastVoiceDraw == 0 || millis() - lastVoiceDraw >= 100) {
+      voiceInputDraw();
+      hwDisplayPush();
+      lastVoiceDraw = millis();
+    }
+    delay(10);
+    return;
+  }
+  if (voiceInputConsumeRedraw()) {
+    s_drawnPage  = -1;
+    s_lastDrawMs = 0;
   }
 
   uint32_t now = millis();
@@ -558,30 +687,126 @@ void loop() {
 
   // ── 左右滑动切页（到头循环）──
   SwipeDir dir = hwSwipePoll();
-  if (!s_inWifiConfig && s_pageCount > 1 && dir != SwipeDir::None) {
+  if (!s_inWifiConfig && !s_inPageSettings && s_pageCount > 1 && dir != SwipeDir::None) {
     if (dir == SwipeDir::Left) s_page = (s_page + 1) % s_pageCount;
     else                       s_page = (s_page + s_pageCount - 1) % s_pageCount;
     Serial.printf("swipe: -> page %d/%d\n", s_page + 1, s_pageCount);
   }
 
-  // PWR 键：已连接时立刻刷一轮（顺带把状态页也立刻重试，不用等退避）；
-  // 自动连接等待中则直接进入 WiFi 配置
-  if (hwBtnA().wasPressed && !s_inWifiConfig) {
-    if (s_wifiConnected) {
-      s_cmdRefresh  = true;
-      s_cmdAgentNow = true;
-      s_cmdProbeNow = true;
-    } else if (s_wifiConnStart != 0) {
-      s_wifiConnStart = 0;
-      s_inWifiConfig = true;
-      wfInit(s_wfCfg);
+  // PWR 键：单击 = 刷新（先等 400ms 确认没有第二下）；双击 = 进入页面设置。
+  // 设置页 / WiFi 配置里 PWR 用来选行，不参与这套结算。
+  {
+    const bool modes = s_inWifiConfig || s_inPageSettings;
+    const HwBtn& pwr = hwBtnA();
+    if (pwr.wasPressed && !modes) {
+      if (s_pwrClickPending && millis() - s_pwrLastClickMs <= PWR_DOUBLE_MS) {
+        s_pwrClickPending = false;          // 这是双击，取消挂起的刷新
+        s_inPageSettings  = true;
+        pageSettingsInit(s_pgSettings, s_pageMask);
+        s_pgSkipTick = true;                // 吞掉这一下 PWR，别立刻移选择行
+        s_pgDrawnSel = -1;
+        s_pgDrawMs   = 0;
+        Serial.println("pages: settings opened (pwr x2)");
+      } else {
+        s_pwrClickPending = true;
+        s_pwrLastClickMs  = millis();
+      }
+    }
+    if (s_pwrClickPending && !modes &&
+        millis() - s_pwrLastClickMs >= PWR_DOUBLE_MS) {
+      s_pwrClickPending = false;
+      if (s_wifiConnected) {
+        s_cmdRefresh  = true;
+        s_cmdAgentNow = true;
+        s_cmdProbeNow = true;
+      } else if (s_wifiConnStart != 0) {
+        s_wifiConnStart = 0;
+        s_inWifiConfig  = true;
+        wfInit(s_wfCfg);
+      }
+    }
+    if (modes) s_pwrClickPending = false;
+  }
+
+  // IO18（左侧键）：按键页功能打开时，短按 = 回车，长按 0.7 秒 = Esc。
+  // 设置页和 WiFi 配置页里 IO18 要选行，必须排除；如果这次按下发生在那些
+  // 界面里（s_keyArmed 没置位），退出后即使还按着也不会"补发"。
+  {
+    const bool modes = s_inWifiConfig || s_inPageSettings;
+    const HwBtn& key = hwBtnB();
+    if (key.wasPressed) {
+      s_keyArmed    = !modes;
+      s_keyLongDone = false;
+    }
+    if (!modes && (s_pageMask & PG_SEND) && s_keyArmed && key.isPressed &&
+        !s_keyLongDone && key.pressedFor(KEY_ACTION_HOLD_MS)) {
+      s_keyLongDone = true;
+      sendAction(1);                    // 长按 = Esc（桥接侧直接注入，不聚焦）
+    }
+    if (key.wasReleased) {
+      if (!modes && (s_pageMask & PG_SEND) && s_keyArmed && !s_keyLongDone) {
+        sendAction(0);                  // 短按 = 回车（桥接侧先聚焦输入框）
+      }
+      s_keyArmed    = false;
+      s_keyLongDone = false;
     }
   }
 
-  // BOOT 键进 WiFi 配置
-  if (hwBtnBoot().wasPressed && !s_inWifiConfig) {
-    s_inWifiConfig = true;
-    wfInit(s_wfCfg);
+  // ── 页面开关 ──
+  if (s_inPageSettings) {
+    // 进设置页前先把整页自绘的页面收掉：它们画到了信箱区外，设置页只覆盖中间 368×448
+    if (waterPageActive()) waterPageExit();
+    if (saverPageActive()) saverPageExit();
+    PageSettingsEvent ev = pgNone;
+    if (s_pgSkipTick) {
+      // 双击的第二下就是进入设置页的那一下，跳过它，别立刻移动选择行
+      s_pgSkipTick = false;
+    } else {
+      ev = pageSettingsTick(s_pgSettings);
+    }
+    if (ev == pgDone) {
+      s_inPageSettings = false;
+      (void)hwSwipePoll();          // 设置页期间没跑手势层，清掉可能残留的滑动
+      if (s_pgSettings.mask != s_pageMask) {
+        const uint8_t before = s_pageMask;
+        s_pageMask = s_pgSettings.mask;
+        pageMaskSave(s_pageMask);
+        buildPages(s_cfg);
+        s_page = 0;
+        // 只有"新打开"的页面需要立刻取数；单纯关掉不必多跑一轮
+        if (s_pageMask & (uint8_t)~before) {
+          s_cmdRefresh  = true;
+          s_cmdAgentNow = true;
+          s_cmdProbeNow = true;
+        }
+        Serial.printf("pages: saved mask=0x%02X, %d page(s)\n", s_pageMask, s_pageCount);
+      }
+      s_drawnPage  = -1;
+      s_lastDrawMs = 0;
+    } else if (ev == pgWifi) {
+      // 从设置页进 WiFi 配置。设置状态（含未保存的开关改动）留着，
+      // 退出 WiFi 后回到设置页再按「完成」。
+      s_inPageSettings     = false;
+      s_inWifiConfig       = true;
+      s_wifiReturnSettings = true;
+      wfInit(s_wfCfg);
+      s_drawnPage  = -1;
+      s_lastDrawMs = 0;
+      Serial.println("wifi: config from page settings");
+    } else {
+      const bool due = (s_pgDrawnSel != s_pgSettings.sel) ||
+                       (s_pgDrawnMask != s_pgSettings.mask) ||
+                       (s_pgDrawMs == 0) || (millis() - s_pgDrawMs >= 500);
+      if (due) {
+        pageSettingsDraw(s_pgSettings, s_cfg);
+        hwDisplayPush();
+        s_pgDrawnSel  = s_pgSettings.sel;
+        s_pgDrawnMask = s_pgSettings.mask;
+        s_pgDrawMs    = millis();
+      }
+    }
+    delay(10);
+    return;
   }
 
   bool dataChanged = syncSharedData();
@@ -594,10 +819,24 @@ void loop() {
       s_netGen++;
       s_cmdRefresh = true;
       s_inWifiConfig = false;
-      s_drawnPage = -1;          // 退出配置界面后强制重画主界面
+      if (s_wifiReturnSettings) {
+        s_inPageSettings     = true;
+        s_wifiReturnSettings = false;
+        s_pgDrawnSel = -1;       // 回设置页，保留原来的选择/开关改动
+        s_pgDrawMs   = 0;
+      } else {
+        s_drawnPage = -1;        // 退出配置界面后强制重画主界面
+      }
     } else if (done) {
       s_inWifiConfig = false;
-      s_drawnPage = -1;
+      if (s_wifiReturnSettings) {
+        s_inPageSettings     = true;
+        s_wifiReturnSettings = false;
+        s_pgDrawnSel = -1;
+        s_pgDrawMs   = 0;
+      } else {
+        s_drawnPage = -1;
+      }
     }
     wfDraw(s_wfCfg);
     hwDisplayPush();
@@ -605,13 +844,47 @@ void loop() {
     return;
   }
 
+  // ── 水波页：整页自绘到 480×480 帧缓冲，不做 2× 上采样 ──
+  {
+    const bool isWater = (s_pageCount > 0 && s_pages[s_page] == Prov::Water);
+    if (isWater) {
+      if (saverPageActive()) saverPageExit();   // 两张整页图不能同时活着
+      if (!waterPageActive()) waterPageEnter(now);
+      waterPageTick(now);
+      s_drawnPage      = s_page;
+      s_drawnConnected = s_wifiConnected;
+      s_lastDrawMs     = now;
+      delay(1);
+      return;
+    }
+    // 离开水页要擦干净：那个页面画到了信箱区外，别的页面只覆盖中间 368×448
+    if (waterPageActive()) waterPageExit();
+  }
+
+  // ── 屏保页：电视测试卡 + 中央时钟，同样是整页自绘 ──
+  {
+    const bool isSaver = (s_pageCount > 0 && s_pages[s_page] == Prov::Saver);
+    if (isSaver) {
+      if (!saverPageActive()) saverPageEnter(now);
+      saverPageTick(now);
+      s_drawnPage      = s_page;
+      s_drawnConnected = s_wifiConnected;
+      s_lastDrawMs     = now;
+      delay(1);
+      return;
+    }
+    if (saverPageActive()) saverPageExit();
+  }
+
   // ── 按需重绘 ──
   // 以前每帧重绘 + 每帧推 480×480，就算没有网络请求也把主循环占满了。现在只有
   // 内容真的变了才画：翻页/数据更新/网络状态变化立即画，其余按 1 秒（状态页）
   // 或 10 秒（用量页，只有底部时钟和"多久前"会变）兜底刷新一次。
-  bool periodDue = (s_pageCount > 0 && s_pages[s_page] == Prov::Agent)
-                     ? (now - s_lastDrawMs >= 1000)
-                     : (now - s_lastDrawMs >= 10000);
+  const bool onAgent = (s_pageCount > 0 && s_pages[s_page] == Prov::Agent);
+  const bool agentAnimating = onAgent && s_agent.valid && agentFaceCanRender(s_agent.state);
+  const uint32_t drawPeriodMs = agentAnimating ? AGENT_FACE_FRAME_MS
+                               : onAgent ? 1000 : 10000;
+  bool periodDue = (now - s_lastDrawMs >= drawPeriodMs);
   bool pageChanged = (s_drawnPage != s_page);
   bool connChanged = (s_drawnConnected != s_wifiConnected);
 
@@ -635,6 +908,22 @@ void loop() {
     s_drawnPage = s_page;
     s_drawnConnected = s_wifiConnected;
   }
+
+#if PUSH_TIMING
+  // 帧耗时实测：每 15 秒打一轮。画布内容不变，所以屏幕上看不出变化。
+  // 量完把 display.h 里的 PUSH_TIMING 改回 0 就恢复原样。
+  {
+    static uint32_t s_benchAt = 0;
+    if (s_benchAt == 0) s_benchAt = now + 15000;
+    if ((int32_t)(now - s_benchAt) >= 0) {
+      s_benchAt = now + 15000;
+      for (int i = 0; i < 5; i++) hwDisplayPush();
+      hwDisplayTimingReset();
+      for (int i = 0; i < 25; i++) hwDisplayPush();
+      hwDisplayTimingPrint("loop");
+    }
+  }
+#endif
 
   delay(5);
 }

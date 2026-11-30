@@ -1,0 +1,1390 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>机械式保险柜密码锁｜三轮片驱动销联动 V3（爆炸 / 同轴视图）</title>
+<style>
+:root{
+  --bg:#0a1018; --bg2:#0e1824; --panel:#111d2a; --panel2:#0d1722; --line:#26384b;
+  --text:#e9f2fa; --muted:#8fa4ba; --dim:#6d8299;
+  --gold:#e8ba61; --orange:#ffab45; --danger:#ef8a7c;
+  --a:#5fb6ec; --b:#e3b263; --c:#54c99b;
+  --metal:#8b98a6;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{
+  background:
+    radial-gradient(1200px 700px at 18% -10%, #16324a 0%, transparent 60%),
+    radial-gradient(900px 600px at 105% 15%, #1a2b3a 0%, transparent 55%),
+    linear-gradient(160deg,#080e16,#0d1925 55%,#0a131d);
+  color:var(--text);
+  font:15px/1.6 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+  min-height:100vh;
+}
+main{max-width:1480px;margin:0 auto;padding:18px 22px 40px}
+h1{font-size:24px;line-height:1.3;margin:0 0 5px;letter-spacing:.2px}
+h1 span{color:var(--gold)}
+.lead{color:var(--muted);margin:0 0 12px;max-width:1040px}
+.lead b{color:#cfe3f5;font-weight:650}
+.badges{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.badge{font-size:12px;color:#bcd0e2;border:1px solid #2d4358;background:#101c28;border-radius:999px;padding:4px 11px}
+.badge.warn{color:#f0cf9a;border-color:#5a4523;background:#221a0d}
+
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 392px;gap:16px;align-items:start}
+.panel{background:linear-gradient(180deg,rgba(19,31,45,.96),rgba(14,24,35,.96));border:1px solid var(--line);border-radius:16px;box-shadow:0 18px 48px #0005,inset 0 1px 0 #ffffff08}
+.stagePanel{padding:12px}
+.stageHead{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:2px 2px 12px}
+.seg{display:inline-flex;background:#0b1520;border:1px solid #284057;border-radius:11px;padding:3px;gap:3px}
+.seg button{
+  background:transparent;border:1px solid transparent;color:#a9bfd4;border-radius:8px;
+  padding:8px 14px;font:inherit;font-size:13.5px;font-weight:650;cursor:pointer;transition:.18s;
+}
+.seg button:hover{color:#e6f2ff;background:#142434}
+.seg button[aria-pressed="true"]{background:#1d3a52;border-color:#3d6b8e;color:#eaf6ff;box-shadow:0 2px 10px #0af3}
+.viewNow{margin-left:auto;display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12.5px}
+.viewNow b{color:#d9e8f6;font-size:13.5px}
+.pill{font-size:11.5px;letter-spacing:.4px;text-transform:uppercase;color:#9ec3de;background:#12263a;border:1px solid #2c4a63;border-radius:999px;padding:2px 9px}
+
+.stage{position:relative;border:1px solid #22364a;border-radius:12px;overflow:hidden;background:
+  radial-gradient(75% 70% at 50% 42%, #132335 0%, #0b1520 62%, #070e16 100%);}
+.stage svg{display:block;width:100%;height:auto}
+.stage .hint{position:absolute;left:14px;top:12px;font-size:11.5px;color:#7990a8;pointer-events:none}
+.stage .hint b{color:#a9c4dc}
+
+.meter{display:flex;align-items:center;gap:14px;margin-top:10px;padding:9px 12px;border:1px solid #22364a;border-radius:12px;background:#0c1723}
+.meter .num{font-variant-numeric:tabular-nums;font-size:30px;font-weight:750;letter-spacing:.5px;color:#f2f8ff;line-height:1}
+.meter .num small{font-size:14px;color:var(--muted);font-weight:600;margin-left:2px}
+.meter .meta{display:flex;gap:18px;flex-wrap:wrap;color:var(--muted);font-size:12.5px}
+.meter .meta b{color:#dceaf7;font-variant-numeric:tabular-nums}
+.dial{width:64px;height:64px;flex:none}
+.dial .face{fill:#0a141f;stroke:#2f4a63}
+.dial .tick{stroke:#3b5872;stroke-width:1.4}
+.dial .open{stroke:var(--gold);stroke-width:2.4}
+.dial .needle{stroke:#ffc46a;stroke-width:3;stroke-linecap:round}
+.dial .hub{fill:#e8ba61}
+
+.slider{margin-top:10px;padding:9px 12px;border:1px solid #22364a;border-radius:12px;background:#0c1723}
+.slider .row{display:flex;justify-content:space-between;align-items:baseline;color:var(--muted);font-size:12.5px}
+.slider .row b{color:#eaf4ff;font-size:14px;font-variant-numeric:tabular-nums}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:26px;background:transparent;margin:6px 0 0;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:6px;background:linear-gradient(90deg,#2c4a63,#1a2c3d)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff2d4,#e8ba61 55%,#9d7024);border:2px solid #1a2836;margin-top:-7px;box-shadow:0 0 0 4px #e8ba6122}
+input[type=range]:focus-visible{outline:2px solid #e8ba61aa;outline-offset:4px;border-radius:8px}
+
+.timeline{margin-top:10px;padding:11px 12px 28px;border:1px solid #22364a;border-radius:12px;background:#0c1723;position:relative}
+.timeline .track{position:relative;height:7px;border-radius:7px;background:#1b2c3c}
+.timeline .fill{position:absolute;inset:0 auto 0 0;width:0;background:linear-gradient(90deg,#2f6f95,#e8ba61);border-radius:7px;transition:width .08s linear}
+.timeline .t{position:absolute;top:-3px;width:2px;height:13px;background:#52718c;transform:translateX(-1px)}
+.timeline .t span{position:absolute;top:16px;left:0;transform:translateX(-50%);font-size:11px;color:#8ba1b7;white-space:nowrap}
+.timeline .t.on span{color:#ffe1a8}
+.timeline .t.on{background:#ffd58a}
+.timeline .t.first span{transform:translateX(0)}
+.timeline .t.last span{transform:translateX(-100%)}
+
+.controls{display:flex;gap:9px;flex-wrap:wrap;margin-top:10px}
+button.btn{
+  background:#183044;border:1px solid #39567293;color:#e9f3fc;border-radius:10px;
+  padding:10px 15px;font:inherit;font-weight:650;font-size:14px;cursor:pointer;transition:.18s;
+}
+button.btn:hover{background:#1e3c55;border-color:#4b739a}
+button.btn:active{transform:translateY(1px)}
+button.btn.primary{background:linear-gradient(180deg,#2a7096,#1e5a7c);border-color:#4a97c1;box-shadow:0 6px 18px #2a709633}
+button.btn.gold{background:linear-gradient(180deg,#7a5a20,#5d4417);border-color:#b08a3d;color:#ffeccb}
+button.btn[disabled]{opacity:.42;cursor:not-allowed}
+button.btn:focus-visible{outline:2px solid #7fc4ec;outline-offset:2px}
+
+.statusbar{margin-top:9px;padding:9px 12px;border-radius:11px;background:#0b1a26;border:1px solid #24405a;color:#cfe0ee;min-height:52px;display:flex;gap:10px;align-items:flex-start}
+.statusbar .stageTag{flex:none;font-size:11.5px;font-weight:700;color:#0d1a24;background:#7fc4ec;border-radius:6px;padding:3px 8px;margin-top:1px;letter-spacing:.3px}
+.statusbar .stageTag.gold{background:var(--gold)}
+.statusbar p{margin:0;font-size:13.5px;line-height:1.55}
+.statusbar p b{color:#fff}
+
+aside.side{padding:16px}
+aside.side h2{font-size:16px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+aside.side h2 .dot{width:8px;height:8px;border-radius:50%;background:var(--gold)}
+.readouts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}
+.ro{border:1px solid #22364a;background:#0b1723;border-radius:10px;padding:8px 10px}
+.ro span{display:block;font-size:11px;color:var(--dim);letter-spacing:.3px}
+.ro b{display:block;font-size:14.5px;color:#e7f2fc;font-variant-numeric:tabular-nums;margin-top:1px}
+
+table.state{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+table.state th{text-align:left;font-size:11px;letter-spacing:.5px;color:var(--dim);font-weight:650;padding:0 6px 7px;border-bottom:1px solid #22364a}
+table.state th:nth-child(2){text-align:right}
+table.state td{padding:8px 6px;border-bottom:1px solid #1a2b3b;color:#d3e2ef}
+table.state td:first-child{font-weight:650}
+table.state td:nth-child(2){text-align:right;font-variant-numeric:tabular-nums;color:#f0f7ff}
+table.state tr:last-child td{border-bottom:0}
+.wdot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:1px;box-shadow:0 0 8px currentColor}
+.tag{display:inline-block;font-size:11px;line-height:1.5;padding:1px 7px;border-radius:999px;border:1px solid #2c4358;background:#0e1c28;color:#8ea7bd}
+.tag.on{border-color:#6d5524;background:#221b0d;color:#ffd68f}
+.tag.free{border-color:#2a4a3c;background:#0d1f19;color:#93e2bd}
+
+.insetWrap{margin-top:14px;border:1px solid #22364a;border-radius:12px;background:#0a1520;overflow:hidden}
+.insetWrap .cap{display:flex;justify-content:space-between;align-items:center;padding:8px 11px;border-bottom:1px solid #1d3042;font-size:11.5px;color:var(--dim);letter-spacing:.3px}
+.insetWrap .cap b{color:#c9dcec;font-size:12px;font-weight:650}
+.insetWrap svg{display:block;width:100%;height:auto}
+.insetNote{padding:8px 11px;font-size:11.5px;color:var(--dim);line-height:1.5;border-top:1px solid #1d3042}
+.insetNote b{color:#ffd68f}
+
+.hintbox{margin-top:14px;padding:11px 12px;border-left:3px solid #4d7fa3;background:#0d1a26;border-radius:0 9px 9px 0;color:#a9c0d4;font-size:12.5px}
+.hintbox b{color:#dbeaf7}
+
+.explain{margin-top:16px;padding:18px 20px}
+.explain h2{font-size:17px;margin:0 0 14px}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.step{border:1px solid #203445;border-radius:12px;padding:13px 14px;background:#0c1825}
+.step .n{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:750;color:#0d1a26;background:#7fc4ec;margin-bottom:8px}
+.step h3{font-size:13.5px;margin:0 0 5px;color:#eaf5ff}
+.step p{margin:0;font-size:12.5px;color:#9db3c7;line-height:1.6}
+.notes{margin-top:16px;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.note{border:1px solid #243746;border-radius:11px;padding:12px 14px;background:#0b1722}
+.note h4{margin:0 0 6px;font-size:12.5px;color:#f0d6a4;letter-spacing:.3px}
+.note p{margin:0;font-size:12.5px;color:#96acbf;line-height:1.65}
+.note p + p{margin-top:6px}
+kbd{font:600 11px/1 ui-monospace,Consolas,monospace;background:#16283a;border:1px solid #33506a;border-bottom-width:2px;border-radius:5px;padding:2px 5px;color:#cfe4f5}
+
+@media (max-width:1240px){
+  .layout{grid-template-columns:1fr}
+  .steps{grid-template-columns:1fr 1fr}
+  .notes{grid-template-columns:1fr}
+  aside.side{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
+  aside.side h2{grid-column:1/-1}
+  aside.side .readouts{grid-column:1}
+  aside.side table.state{grid-column:1}
+  .insetWrap{grid-column:2}
+  .hintbox{grid-column:1/-1}
+}
+@media (max-width:760px){
+  main{padding:16px 12px 30px}
+  h1{font-size:21px}
+  .steps{grid-template-columns:1fr}
+  aside.side{grid-template-columns:1fr}
+  .insetWrap{grid-column:auto}
+  .viewNow{margin-left:0;width:100%}
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>机械式保险柜密码锁 <span>三轮片驱动销联动</span> · V3</h1>
+  <p class="lead">
+    三个轮片套在<b>同一根主轴</b>上，靠驱动凸轮上的<b>驱动销</b>逐片拾取。
+    本页用同一份机械状态驱动两种空间视图：<b>爆炸视图</b>把轮片沿主轴拉开，看清排列顺序与每片结构；
+    <b>同轴叠装视图</b>恢复紧凑的同轴装配，看清层次与轴向关系。切换视图不会重置任何角度。
+  </p>
+  <div class="badges">
+    <span class="badge">单文件 · 无外部依赖</span>
+    <span class="badge">Chrome / Edge 桌面版</span>
+    <span class="badge">拾取逻辑沿用 V2（120° / ≈480° / ≈840°）</span>
+    <span class="badge warn">教学模型 · 非任何品牌实物图纸</span>
+  </div>
+
+  <div class="layout">
+    <!-- ============ 左：舞台 ============ -->
+    <section class="panel stagePanel">
+      <div class="stageHead">
+        <div class="seg" role="group" aria-label="视图切换">
+          <button type="button" id="btnExploded" aria-pressed="true">爆炸视图</button>
+          <button type="button" id="btnCoaxial" aria-pressed="false">同轴叠装视图</button>
+        </div>
+        <div class="viewNow">当前视图 <b id="viewName">爆炸视图</b><span class="pill" id="viewPill">EXPLODED</span></div>
+      </div>
+
+      <div class="stage" id="stageBox">
+        <div class="hint">拖动拨盘滑块 / 自动播放 · <b>1</b> <b>2</b> 切视图 · <b>空格</b> 播放暂停</div>
+        <svg id="svg" viewBox="0 0 1240 700" role="img" aria-labelledby="svgTitle svgDesc">
+          <title id="svgTitle">机械式保险柜密码锁三轮片驱动销联动三维示意</title>
+          <desc id="svgDesc">同一根主轴上的驱动凸轮与三片轮片。轮片 A、B、C 可以沿主轴方向拉开成爆炸视图，也可以还原为同轴叠装。驱动销在 120 度拾取轮片 C，轮片 C 在约 480 度带动轮片 B，轮片 B 在约 840 度带动轮片 A。</desc>
+          <defs id="defs"></defs>
+          <g id="scene"></g>
+          <g id="overlay"></g>
+        </svg>
+      </div>
+
+      <div class="meter">
+        <svg class="dial" viewBox="0 0 64 64" aria-hidden="true">
+          <circle class="face" cx="32" cy="32" r="28"></circle>
+          <g id="dialTicks"></g>
+          <line class="open" x1="32" y1="4" x2="32" y2="12"></line>
+          <line class="needle" id="dialNeedle" x1="32" y1="32" x2="32" y2="13"></line>
+          <circle class="hub" cx="32" cy="32" r="3.4"></circle>
+        </svg>
+        <div>
+          <div class="num"><span id="angleBig">0.0</span><small>°</small></div>
+          <div class="meta">
+            <span>拨盘圈数 <b id="turns">0.00</b></span>
+            <span>拾取阶段 <b id="stageMini">1 / 5</b></span>
+            <span>已拾取 <b id="pickedMini">0 / 3</b></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button type="button" class="btn primary" id="btnPlay">▶ 自动播放</button>
+        <button type="button" class="btn" id="btnNext">下一阶段 ▶</button>
+        <button type="button" class="btn" id="btnReset">↺ 重置</button>
+        <button type="button" class="btn gold" id="btnOpen">跳到开启位置</button>
+      </div>
+
+      <div class="slider">
+        <div class="row"><span>外部拨盘转角（模型输入）</span><b><span id="angleSmall">0</span>°</b></div>
+        <input id="dial" type="range" min="0" max="1080" step="0.1" value="0"
+               aria-label="外部拨盘转角" aria-valuetext="0 度">
+      </div>
+
+      <div class="timeline" id="timeline">
+        <div class="track"><div class="fill" id="tlFill"></div>
+          <div class="t first" style="left:0%"><span>初始 0°</span></div>
+          <div class="t" style="left:11.111%"><span>拾取 C 120°</span></div>
+          <div class="t" style="left:44.074%"><span>拾取 B ≈480°</span></div>
+          <div class="t" style="left:77.037%"><span>拾取 A ≈840°</span></div>
+          <div class="t last" style="left:100%"><span>开启 1080°</span></div>
+        </div>
+      </div>
+
+
+
+      <div class="statusbar">
+        <span class="stageTag" id="stageTag">阶段 1/5</span>
+        <p id="stageText">拨盘开始转动，驱动凸轮与驱动销同步旋转；驱动销尚未接触轮片 C 的拨爪。</p>
+      </div>
+    </section>
+
+    <!-- ============ 右：状态面板 ============ -->
+    <aside class="panel side">
+      <h2><span class="dot"></span>机械状态面板</h2>
+
+      <div class="readouts">
+        <div class="ro"><span>当前视图</span><b id="roView">爆炸视图</b></div>
+        <div class="ro"><span>当前阶段</span><b id="roStage">1 / 5 · 初始置位</b></div>
+        <div class="ro"><span>驱动凸轮</span><b id="roCam">0.0°</b></div>
+        <div class="ro"><span>三缺口对齐</span><b id="roAlign">否</b></div>
+      </div>
+
+      <table class="state">
+        <thead>
+          <tr><th>部件</th><th>当前角度</th><th>状态</th></tr>
+        </thead>
+        <tbody id="tbody">
+          <tr data-k="cam"><td><span class="wdot" style="background:#aab7c5;color:#aab7c5"></span>驱动凸轮</td><td id="aCam">0.0°</td><td><span class="tag on" id="sCam">与拨盘同步</span></td></tr>
+          <tr data-k="A"><td><span class="wdot" style="background:var(--a);color:var(--a)"></span>轮片 A</td><td id="aA">0.0°</td><td><span class="tag" id="sA">未拾取</span></td></tr>
+          <tr data-k="B"><td><span class="wdot" style="background:var(--b);color:var(--b)"></span>轮片 B</td><td id="aB">0.0°</td><td><span class="tag" id="sB">未拾取</span></td></tr>
+          <tr data-k="C"><td><span class="wdot" style="background:var(--c);color:var(--c)"></span>轮片 C</td><td id="aC">0.0°</td><td><span class="tag" id="sC">未拾取</span></td></tr>
+        </tbody>
+      </table>
+
+      <div class="insetWrap">
+        <div class="cap"><b>缺口 · 栅杆 · 锁闩（俯视示意）</b><span id="insCount">0 / 3 对齐</span></div>
+        <svg id="inset" viewBox="0 0 320 212" role="img" aria-label="三个轮片缺口与栅杆锁闩的俯视示意">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M0 0L10 5L0 10z" fill="#8fa4ba"></path>
+            </marker>
+            <radialGradient id="insGlow" cx="50%" cy="50%" r="50%">
+              <stop offset="0" stop-color="#ffd58a" stop-opacity=".55"></stop>
+              <stop offset="1" stop-color="#ffd58a" stop-opacity="0"></stop>
+            </radialGradient>
+          </defs>
+          <circle cx="160" cy="104" r="86" fill="#0a141f" stroke="#1d3143"></circle>
+          <g id="insRings"></g>
+          <g id="insFenceBar">
+            <rect x="144" y="2" width="32" height="10" rx="3" fill="#8b98a6" stroke="#c3ced9" stroke-width="1"></rect>
+          </g>
+          <g id="insFence">
+            <rect x="156" y="2" width="8" height="18" rx="3.5" fill="#ffd58a" stroke="#a8762b" stroke-width="1"></rect>
+          </g>
+          <g id="insBolt">
+            <rect x="248" y="92" width="40" height="24" rx="5" fill="#31465a" stroke="#93a9bd" stroke-width="1.5"></rect>
+            <text x="268" y="108" fill="#dceaf7" font-size="10" text-anchor="middle">锁闩</text>
+          </g>
+          <path d="M232 104H258" stroke="#8fa4ba" stroke-width="2" stroke-dasharray="4 4" marker-end="url(#arrow)"></path>
+          <text x="160" y="198" fill="#7d93a9" font-size="10" text-anchor="middle" id="insText">三缺口尚未同时对准栅杆</text>
+        </svg>
+        <div class="insetNote">顶部为栅杆方向（0°）。三层圆环由外向内依次为 <b>A / B / C</b>，为看清而<b>径向错开绘制</b>（实际同半径、同轴）；缺口角度取自真实动画状态。</div>
+      </div>
+
+      <div class="hintbox">
+        <b>状态一致性：</b>两个视图只读取同一个 <code>mechanismState</code>，各自只负责渲染。
+        切换视图不会重算角度、不会重建动画，自动播放也不会中断。
+      </div>
+    </aside>
+  </div>
+
+  <!-- ============ 说明 ============ -->
+  <section class="panel explain">
+    <h2>工作过程</h2>
+    <div class="steps">
+      <div class="step"><div class="n">1</div><h3>拨盘带动驱动凸轮</h3><p>外部拨盘通过主轴与驱动凸轮 1:1 同步，凸轮上的驱动销在轮片前端的间隙里扫过。</p></div>
+      <div class="step"><div class="n">2</div><h3>驱动销拾取轮片 C</h3><p>转到约 120° 时，驱动销接触轮片 C 的拨爪（fly），C 从静止转为与凸轮同步转动。</p></div>
+      <div class="step"><div class="n">3</div><h3>拨爪逐级传递</h3><p>C 转过近一圈后，C 的驱动销在约 480° 处接触 B 的拨爪；再转一圈，B 在约 840° 处带动 A。</p></div>
+      <div class="step"><div class="n">4</div><h3>缺口对齐 → 栅杆落下</h3><p>三片缺口同时转到栅杆下方时，栅杆才能落入缺口，锁闩获得退回条件。缺一片都不行。</p></div>
+    </div>
+
+    <div class="notes">
+      <div class="note">
+        <h4>关于两个视图</h4>
+        <p><b>爆炸视图</b>只沿主轴方向加大三片轮片的轴向间距（间距被夸大，并非真实装配尺寸），用于看清排列顺序、每片厚度、中心孔、缺口与拨爪。</p>
+        <p><b>同轴叠装视图</b>把间距还原到真实值：三片轮片中心线重合，轮片之间的轴向间隙用于容纳驱动销与拨爪。两视图共用同一台相机模型，切换时是连续的空间过渡，不是换图。</p><p>驱动销与拨爪位于轮片之间的轴向间隙里，正视会被前排轮片挡住，因此本页把它们<b>透视叠画</b>在轮片之上（带投影），以便同时看到驱动关系。</p>
+      </div>
+      <div class="note">
+        <h4>教学参数与简化（请务必阅读）</h4>
+        <p>拾取关系沿用 V2：轮片角度 = max(0, 拨盘角 − 拾取阈值)，阈值 120° / 476° / 832°。V2 中的 480° / 840° 为取整标称值；本版把拨爪与驱动销之间 4° 的初始间隙计入，因此实际接触角为 476° / 832°，拾取次序与联动关系不变。</p>
+        <p>三片缺口的相对方位按“拨盘到 1080° 开启标记时同时对准栅杆”设定；真实锁具由密码决定缺口与拨爪的相对方位，并需要正反向拨号 + 空程逐片设定，本页<b>没有</b>模拟这一设定过程。不同厂牌的拨爪形状、间隙和拾取角度各不相同，本页不是任何型号的制造图或维修图。</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+(function(){
+'use strict';
+window.addEventListener('error',function(e){
+  window.__bootError=(e.error&&e.error.stack)||e.message||'unknown error';
+});
+
+/* =====================================================================
+   0. 小工具
+   ===================================================================== */
+const NS='http://www.w3.org/2000/svg';
+const D2R=Math.PI/180;
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const lerp=(a,b,t)=>a+(b-a)*t;
+const norm180=a=>{a=((a%360)+360)%360;return a>180?a-360:a;};
+const $=id=>document.getElementById(id);
+
+function svg(tag,attrs,parent){
+  const e=document.createElementNS(NS,tag);
+  if(attrs)for(const k in attrs){ if(attrs[k]!==undefined&&attrs[k]!==null)e.setAttribute(k,attrs[k]); }
+  if(parent)parent.appendChild(e);
+  return e;
+}
+function setText(el,txt){
+  if(el && el.__t!==txt){ el.textContent=txt; el.__t=txt; }
+}
+const fmt1=v=>v.toFixed(1);
+
+/* =====================================================================
+   1. 机械参数（教学模型，单位为示意 mm）
+   -----------------------------------------------------------------
+   轴向顺序（拨盘侧 → 门内）：驱动凸轮 → 轮片 C → 轮片 B → 轮片 A
+   拨盘角 θ 与凸轮角 1:1；轮片角 ω = max(0, θ - 拾取阈值)
+   ===================================================================== */
+const G={
+  R:132,            // 轮片外半径
+  T:24,             // 轮片厚度
+  BORE:17,          // 中心孔半径
+  SHAFT:13,         // 主轴半径
+  NOTCH_IN:98,      // 缺口内半径
+  NOTCH_HALF:11,    // 缺口半角
+  FLY_IN:102, FLY_OUT:128, FLY_W:11, FLY_Z:12, // 拨爪（径向弹簧片）
+  PIN_R:8, PIN_LEN:20,                          // 驱动销（轴向柱销）
+  PIN_RAD:122,                                  // 驱动销所在半径（靠近轮缘，斜视可见）
+  CAM_R:102, CAM_T:26,                          // 驱动凸轮
+  GAP0:16,          // 同轴叠装时的轴向间隙（容纳驱动销与拨爪）
+  SPREAD:150,       // 爆炸视图额外拉开的距离
+  SHAFT_BACK:54, SHAFT_FRONT:82,
+  FENCE_Y:142,      // 栅杆横梁高度（世界坐标 y）
+  FENCE_DROP:24,    // 栅杆落入缺口的下移量
+  FENCE_NUB:9       // 栅杆指爪长度
+};
+const T_C=120, T_B=476, T_A=832, T_OPEN=1080;   // 拾取阈值 / 开启位置
+const ALIGN_TOL=5;                               // 缺口对齐容差（度）
+
+// 拨爪与驱动销的局部角（度，0 = 正上方，顺时针）
+const ANG={
+  camPin:100,
+  flyC:224, pinC:240,
+  flyB:240, pinB:260,
+  flyA:260, pinA:280
+};
+// 缺口局部方位：ν = 拾取阈值 mod 360，使三片在 1080° 同时对准栅杆
+const NOTCH={A:112, B:116, C:120};
+
+const PALETTE={
+  A:{base:'#4f93c9',light:'#a9dcf8',mid:'#5fa8d8',deep:'#1b3a4e',edge:'#bfe6ff'},
+  B:{base:'#c08a3e',light:'#f3d7a0',mid:'#d2a24f',deep:'#4a3113',edge:'#ffe0a8'},
+  C:{base:'#3f9f7c',light:'#a8ecd0',mid:'#58b891',deep:'#173f31',edge:'#b6f2d6'},
+  CAM:{base:'#78848f',light:'#c3ccd6',mid:'#8b98a6',deep:'#2a333d',edge:'#dbe3ea'}
+};
+
+// 视图参数：只改轴向间距与相机角度，几何完全一致
+const VIEWS={
+  exploded:{spread:G.SPREAD, az:54, el:23},
+  coaxial:{spread:0,         az:66, el:14}
+};
+
+/* =====================================================================
+   2. 状态（唯一数据源）
+   ===================================================================== */
+const state={
+  dial:0,                 // 拨盘角 0..1080
+  view:'exploded',
+  playing:false,
+  // 以下为派生量，render() 时统一计算，视图之间共享
+  w:{A:0,B:0,C:0},
+  notch:{A:0,B:0,C:0},
+  picked:{A:false,B:false,C:false},
+  aligned:false
+};
+const viewCur={...VIEWS.exploded};      // 当前相机/间距（过渡中）
+let viewAnim=null;                       // {from,to,t0,dur}
+let tween=null;                          // {from,to,t0,dur}
+let fenceDrop=0;                         // 栅杆下落进度 0..1
+let lastAngleStr='';
+
+function computeState(){
+  const d=state.dial;
+  state.w.C=Math.max(0,d-T_C);
+  state.w.B=Math.max(0,d-T_B);
+  state.w.A=Math.max(0,d-T_A);
+  state.notch.C=(NOTCH.C+state.w.C)%360;
+  state.notch.B=(NOTCH.B+state.w.B)%360;
+  state.notch.A=(NOTCH.A+state.w.A)%360;
+  state.picked.C=d>=T_C; state.picked.B=d>=T_B; state.picked.A=d>=T_A;
+  // 三缺口是否同时落在栅杆方向（0°）容差内
+  state.aligned=[state.notch.A,state.notch.B,state.notch.C]
+    .every(a=>Math.abs(norm180(a))<=ALIGN_TOL);
+}
+
+/* =====================================================================
+   3. 几何路径
+   ===================================================================== */
+// 角度 → 平面局部坐标（x 右，y 下；0 = 正上方，顺时针）
+function pol(r,deg){ const a=deg*D2R; return [r*Math.sin(a), -r*Math.cos(a)]; }
+
+// 带缺口的轮片面：外圆挖去扇形缺口 + 中心孔（evenodd）
+function facePath(){
+  const R=G.R, r0=G.NOTCH_IN, b=G.BORE, a=NOTCH.__cur, h=G.NOTCH_HALF;
+  const a1=a+h, a2=a-h;
+  const p1=pol(R,a1), p2=pol(R,a2), p3=pol(r0,a2), p4=pol(r0,a1);
+  let d=`M${p1[0].toFixed(2)} ${p1[1].toFixed(2)}`;
+  d+=` A${R} ${R} 0 1 1 ${p2[0].toFixed(2)} ${p2[1].toFixed(2)}`;   // 外圆：顺时针走长弧
+  d+=` L${p3[0].toFixed(2)} ${p3[1].toFixed(2)}`;
+  d+=` A${r0} ${r0} 0 0 1 ${p4[0].toFixed(2)} ${p4[1].toFixed(2)}`; // 缺口内弧（顺时针短弧）
+  d+=' Z';
+  d+=` M0 ${-b} A${b} ${b} 0 1 1 0 ${b} A${b} ${b} 0 1 1 0 ${-b} Z`; // 中心孔
+  return d;
+}
+// 缺口扇形（用于画暗腔与高光边）
+function notchPath(){
+  const R=G.R, r0=G.NOTCH_IN, a=NOTCH.__cur, h=G.NOTCH_HALF;
+  const a1=a+h, a2=a-h;
+  const p1=pol(R,a1), p2=pol(R,a2), p3=pol(r0,a2), p4=pol(r0,a1);
+  return `M${p1[0]} ${p1[1]} A${R} ${R} 0 0 0 ${p2[0]} ${p2[1]} `+
+         `L${p3[0]} ${p3[1]} A${r0} ${r0} 0 0 1 ${p4[0]} ${p4[1]} Z`;
+}
+// 轮片本体：外圆 + 中心孔
+function ringPath(){
+  const R=G.R,b=G.BORE;
+  return `M0 ${-R} A${R} ${R} 0 1 1 0 ${R} A${R} ${R} 0 1 1 0 ${-R} Z `+
+         `M0 ${-b} A${b} ${b} 0 1 1 0 ${b} A${b} ${b} 0 1 1 0 ${-b} Z`;
+}
+
+/* =====================================================================
+   4. 正交投影相机
+   -----------------------------------------------------------------
+   az：绕 Y 轴方位角（0 = 正对 +Z 端面；90 = 正侧视）
+   el：仰角
+   面内局部坐标 (u,v) → 屏幕 = 中心 + M·(u,v)
+   ===================================================================== */
+function camBasis(az,el){
+  const a=az*D2R, e=el*D2R;
+  const d=[Math.sin(a)*Math.cos(e), Math.sin(e), Math.cos(a)*Math.cos(e)];
+  let rx=d[2], rz=-d[0];
+  const rl=Math.hypot(rx,rz)||1; rx/=rl; rz/=rl;
+  const r=[rx,0,rz];
+  // v = d × r（单位向量）
+  const v=[
+    d[1]*r[2]-d[2]*r[1],
+    d[2]*r[0]-d[0]*r[2],
+    d[0]*r[1]-d[1]*r[0]
+  ];
+  return {r,v};
+}
+const dot=(p,q)=>p[0]*q[0]+p[1]*q[1]+p[2]*q[2];
+
+/* =====================================================================
+   5. 构建场景（只创建一次，之后只改变换/坐标）
+   ===================================================================== */
+const defs=$('defs'), scene=$('scene'), overlay=$('overlay');
+const parts={};
+
+function buildDefs(){
+  for(const k of ['A','B','C']){
+    const c=PALETTE[k];
+    const fg=svg('radialGradient',{id:'face-'+k,cx:'.36',cy:'.28',r:'.88'},defs);
+    svg('stop',{offset:'0','stop-color':c.light},fg);
+    svg('stop',{offset:'.38','stop-color':c.mid},fg);
+    svg('stop',{offset:'.78','stop-color':c.base},fg);
+    svg('stop',{offset:'1','stop-color':c.deep},fg);
+
+    const bg=svg('linearGradient',{id:'body-'+k,x1:'0',y1:'0',x2:'.25',y2:'1'},defs);
+    svg('stop',{offset:'0','stop-color':c.light,'stop-opacity':'.85'},bg);
+    svg('stop',{offset:'.42','stop-color':c.base},bg);
+    svg('stop',{offset:'1','stop-color':c.deep},bg);
+  }
+  const cg=svg('radialGradient',{id:'face-CAM',cx:'.34',cy:'.26',r:'.9'},defs);
+  svg('stop',{offset:'0','stop-color':'#d9e2ea'},cg);
+  svg('stop',{offset:'.45','stop-color':'#8e9ba9'},cg);
+  svg('stop',{offset:'.82','stop-color':'#55616e'},cg);
+  svg('stop',{offset:'1','stop-color':'#2b343e'},cg);
+  const cbg=svg('linearGradient',{id:'body-CAM',x1:'0',y1:'0',x2:'.25',y2:'1'},defs);
+  svg('stop',{offset:'0','stop-color':'#c3ccd6'},cbg);
+  svg('stop',{offset:'.5','stop-color':'#717d8a'},cbg);
+  svg('stop',{offset:'1','stop-color':'#2a333d'},cbg);
+
+  const glow=svg('radialGradient',{id:'glow',cx:'50%',cy:'50%',r:'50%'},defs);
+  svg('stop',{offset:'0','stop-color':'#ffd58a','stop-opacity':'.95'},glow);
+  svg('stop',{offset:'.45','stop-color':'#ffb347','stop-opacity':'.45'},glow);
+  svg('stop',{offset:'1','stop-color':'#ff9a3c','stop-opacity':'0'},glow);
+
+  const shadow=svg('filter',{id:'softShadow',x:'-40%',y:'-40%',width:'180%',height:'180%'},defs);
+  svg('feDropShadow',{dx:'0',dy:'6',stdDeviation:'7','flood-color':'#000','flood-opacity':'.55'},shadow);
+}
+
+function buildWheel(k){
+  const c=PALETTE[k];
+  NOTCH.__cur=NOTCH[k];              // 该轮片的缺口局部方位
+  const cp=svg('clipPath',{id:'clip-'+k},defs);
+  svg('path',{d:facePath(),'fill-rule':'evenodd'},cp);
+  const g=svg('g',{id:'part-'+k,class:'part'},scene);
+  const gBody=svg('g',{},g);
+  svg('path',{d:ringPath(),fill:`url(#body-${k})`,'fill-rule':'evenodd'},gBody);
+  svg('path',{d:ringPath(),fill:'none',stroke:'rgba(255,255,255,.18)','stroke-width':1.2},gBody);
+
+  const gFace=svg('g',{},g);
+  // 缺口暗腔与高光边（在面之前绘制，被面片缺口露出）
+  svg('path',{d:notchPath(),fill:'rgba(3,9,14,.78)'},gFace);
+  svg('path',{d:notchPath(),fill:'none',stroke:c.edge,'stroke-opacity':.55,'stroke-width':1.8},gFace);
+  svg('path',{d:facePath(),fill:`url(#face-${k})`,'fill-rule':'evenodd',
+             stroke:'rgba(255,255,255,.34)','stroke-width':1.6},gFace);
+
+  // 面内纹饰（刻线、刻度、钢印字母），随轮片旋转
+  const art=svg('g',{'clip-path':`url(#clip-${k})`},gFace);
+  for(const r of [42,60,80]){
+    svg('circle',{cx:0,cy:0,r,fill:'none',stroke:'rgba(255,255,255,.10)','stroke-width':1.1},art);
+  }
+  for(let i=0;i<30;i++){
+    const a=i*12, p1=pol(116,a), p2=pol(124,a);
+    svg('line',{x1:p1[0],y1:p1[1],x2:p2[0],y2:p2[1],
+      stroke:'rgba(255,255,255,.22)','stroke-width':i%5===0?2:1},art);
+  }
+  svg('text',{x:0,y:64,'text-anchor':'middle','font-size':42,'font-weight':800,
+    fill:'rgba(255,255,255,.30)','font-family':'system-ui,"Microsoft YaHei",sans-serif',
+    'letter-spacing':2},art).textContent=k;
+
+  /* 驱动销与拨爪位于轮片之间的轴向间隙里。正视时它们被前排轮片挡住，
+     这里统一放进"透视层"（在所有轮片之后绘制），并用深色光晕与虚线说明它们是隐藏件。 */
+  const gFeat=svg('g',{id:'feat-'+k,class:'feat'},scene);
+
+  // 驱动销：轴向柱销，装在轮片背面、伸向下游间隙
+  const gPin=svg('g',{},gFeat);
+  const pinShadow=svg('line',{stroke:'#02080d','stroke-opacity':.4,'stroke-width':17,'stroke-linecap':'round'},gPin);
+  const pinCollar=svg('ellipse',{fill:'rgba(14,20,27,.92)',stroke:c.edge,'stroke-opacity':.45,'stroke-width':1.2},gPin);
+  const pinOut=svg('line',{stroke:'#7a3c00','stroke-width':15,'stroke-linecap':'round'},gPin);
+  const pin=svg('line',{stroke:'#ffab45','stroke-width':12,'stroke-linecap':'round'},gPin);
+  const pinHi=svg('line',{stroke:'#ffd9a2','stroke-width':3.4,'stroke-linecap':'round'},gPin);
+  const pinTip=svg('circle',{r:5,fill:'#ffe0b6','stroke':'none'},gPin);
+
+  // 拨爪：轮片前端面的径向弹簧片，伸入上游间隙
+  const gFly=svg('g',{},gFeat);
+  const flySh=svg('line',{stroke:'#02080d','stroke-opacity':.5,'stroke-width':14,'stroke-linecap':'round'},gFly);
+  const flyLine=svg('line',{stroke:c.edge,'stroke-width':G.FLY_W,'stroke-linecap':'round'},gFly);
+  const flyCore=svg('line',{stroke:'#ffffff','stroke-opacity':.5,'stroke-width':2.6,'stroke-linecap':'round'},gFly);
+  const flyGlow=svg('circle',{r:17,fill:'url(#glow)',opacity:0},gFly);
+
+  // 接触连线：把驱动销与被它拾取的拨爪沿轴向连起来
+  const link=svg('line',{stroke:'#ffd58a','stroke-width':1.6,'stroke-dasharray':'5 5',
+    'stroke-opacity':0,'stroke-linecap':'round'},gFeat);
+  const linkDot=svg('circle',{r:3.2,fill:'#ffd58a',opacity:0},gFeat);
+
+  parts[k]={g,gFeat,gBody,gFace,pin,gPin,pinShadow,pinCollar,pinOut,pinHi,pinTip,flyLine,flyCore,flySh,flyGlow,link,linkDot};
+}
+
+function buildCam(){
+  const g=svg('g',{id:'part-CAM'},scene);
+  const gBody=svg('g',{},g);
+  svg('circle',{r:G.CAM_R,fill:'url(#body-CAM)'},gBody);
+  svg('circle',{r:G.CAM_R,fill:'none',stroke:'rgba(255,255,255,.22)','stroke-width':1.3},gBody);
+
+  const gFace=svg('g',{},g);
+  svg('circle',{r:G.CAM_R,fill:'url(#face-CAM)',stroke:'rgba(255,255,255,.38)','stroke-width':1.6},gFace);
+  // 外缘一圈浅刻线（不做成齿轮状，避免与齿轮传动混淆）
+  for(let i=0;i<24;i++){
+    const a=i*15, p1=pol(G.CAM_R-8,a), p2=pol(G.CAM_R-3,a);
+    svg('line',{x1:p1[0],y1:p1[1],x2:p2[0],y2:p2[1],
+      stroke:'rgba(0,0,0,.22)','stroke-width':1.3},gFace);
+  }
+  svg('circle',{r:34,fill:'none',stroke:'rgba(0,0,0,.32)','stroke-width':2},gFace);
+  svg('circle',{r:26,fill:'#1a232c',stroke:'rgba(255,255,255,.25)','stroke-width':1.4},gFace);
+  // 红色开启标记（局部 0°）
+  const ix1=pol(62,0), ix2=pol(G.CAM_R-8,0), ix3=pol(G.CAM_R-8,5), ix4=pol(62,5);
+  svg('path',{d:`M${ix1[0]} ${ix1[1]} L${ix2[0]} ${ix2[1]} L${ix3[0]} ${ix3[1]} L${ix4[0]} ${ix4[1]} Z`,
+    fill:'#e0533f',stroke:'#ff8f7c','stroke-width':1},gFace);
+
+  const gFeat=svg('g',{id:'feat-CAM',class:'feat'},scene);
+  const gPin=svg('g',{},gFeat);
+  const pinShadow=svg('line',{stroke:'#04121c','stroke-opacity':.35,'stroke-width':19,'stroke-linecap':'round'},gPin);
+  const pinCollar=svg('ellipse',{fill:'rgba(14,20,27,.92)',stroke:'#c3ccd6','stroke-opacity':.45,'stroke-width':1.2},gPin);
+  const pinOut=svg('line',{stroke:'#7a3c00','stroke-width':15,'stroke-linecap':'round'},gPin);
+  const pin=svg('line',{stroke:'#ffab45','stroke-width':12,'stroke-linecap':'round'},gPin);
+  const pinHi=svg('line',{stroke:'#ffd9a2','stroke-width':3.4,'stroke-linecap':'round'},gPin);
+  const pinTip=svg('circle',{r:5,fill:'#ffe0b6','stroke':'none'},gPin);
+
+  parts.CAM={g,gFeat,gBody,gFace,pin,gPin,pinShadow,pinCollar,pinOut,pinHi,pinTip,cy:0};
+}
+
+/* ---- 主轴分段（前后遮挡关系靠分段绘制顺序保证） ---- */
+const shaft={};
+function buildShaft(){
+  for(const k of ['tail','ab','bc','cc','head']){
+    const g=svg('g',{},scene);
+    const base=svg('line',{stroke:'#3f4b58','stroke-width':G.SHAFT*2,'stroke-linecap':'round'},g);
+    const mid=svg('line',{stroke:'#8b98a6','stroke-width':G.SHAFT*2-6,'stroke-linecap':'round'},g);
+    const hi=svg('line',{stroke:'#d4dde6','stroke-opacity':.55,'stroke-width':3.2,'stroke-linecap':'round'},g);
+    shaft[k]={g,base,mid,hi};
+  }
+  const capG=svg('g',{},scene);
+  shaft.cap={g:capG,el:svg('ellipse',{fill:'#b6c2ce',stroke:'#4a5663','stroke-width':1.2},capG)};
+}
+
+/* ---- 栅杆（沿轴向的横梁 + 每片一个指爪） ---- */
+const fence={};
+function buildFence(){
+  const g=svg('g',{},scene);
+  const sh=svg('line',{stroke:'#000','stroke-opacity':.45,'stroke-width':17,'stroke-linecap':'round'},g);
+  const bar=svg('line',{stroke:'#41505f','stroke-width':14,'stroke-linecap':'round'},g);
+  const hi=svg('line',{stroke:'#8d9dab','stroke-width':3.2,'stroke-linecap':'round'},g);
+  fence.g=g; fence.sh=sh; fence.bar=bar; fence.hi=hi;
+  fence.fingers={};
+  for(const k of ['A','B','C']){
+    const fg=svg('g',{},g);
+    const fsh=svg('line',{stroke:'#000','stroke-opacity':.4,'stroke-width':9,'stroke-linecap':'round'},fg);
+    const f=svg('line',{stroke:'#d5a95f','stroke-width':7,'stroke-linecap':'round'},fg);
+    const tip=svg('circle',{r:5,fill:'#ffe1a8',stroke:'#7d5a22','stroke-width':1.2},fg);
+    fence.fingers[k]={g:fg,sh:fsh,line:f,tip};
+  }
+}
+
+/* ---- 标注（屏幕坐标，不随场景缩放） ---- */
+const labels={wheels:{},tags:{}};
+function buildLabels(){
+  const g=svg('g',{id:'labels'},overlay);
+  for(const k of ['A','B','C']){
+    const lg=svg('g',{},g);
+    const line=svg('line',{stroke:PALETTE[k].edge,'stroke-width':1.4,'stroke-dasharray':'3 4','stroke-opacity':.85},lg);
+    const dot=svg('circle',{r:3.4,fill:PALETTE[k].edge,stroke:'#0a141f','stroke-width':1},lg);
+    const box=svg('rect',{rx:7,height:27,fill:'rgba(9,20,30,.9)',stroke:'#2b4258','stroke-width':1},lg);
+    const txt=svg('text',{'font-size':14,'font-weight':700,fill:'#f0f7ff',
+      'font-family':'system-ui,"Microsoft YaHei",sans-serif',x:0,y:0},lg);
+    txt.textContent='轮片 '+k;
+    const dotc=svg('circle',{r:4.5,fill:PALETTE[k].base,stroke:'#0a141f','stroke-width':1},lg);
+    labels.wheels[k]={lg,line,dot,box,txt,dotc};
+  }
+  // 局部小标签
+  const mkTag=(txt,color)=>{
+    const tg=svg('g',{},g);
+    const line=svg('line',{stroke:color,'stroke-width':1.2,'stroke-opacity':.8},tg);
+    const box=svg('rect',{rx:6,height:22,fill:'rgba(9,20,30,.92)',stroke:'#2b4258','stroke-width':1},tg);
+    const t=svg('text',{'font-size':12.5,fill:color,'font-weight':650,
+      'font-family':'system-ui,"Microsoft YaHei",sans-serif'},tg);
+    t.textContent=txt;
+    // 估算宽度
+    let w=0; for(const ch of txt) w+= (ch.charCodeAt(0)>255?12.5:7);
+    return {tg,line,box,txt:t,w:w+16};
+  };
+  labels.tags.pin=mkTag('驱动销','#ffc07a');
+  labels.tags.shaft=mkTag('主轴','#c3ced9');
+  labels.tags.notch=mkTag('缺口','#ffd58a');
+}
+
+/* =====================================================================
+   6. 渲染
+   ===================================================================== */
+function setLine(el,a,b,dx,dy){
+  dx=dx||0; dy=dy||0;
+  el.setAttribute('x1',(a[0]+dx).toFixed(2)); el.setAttribute('y1',(a[1]+dy).toFixed(2));
+  el.setAttribute('x2',(b[0]+dx).toFixed(2)); el.setAttribute('y2',(b[1]+dy).toFixed(2));
+}
+// 销座：把柱销“种”在轮片端面上（用该帧投影矩阵的椭圆近似）
+let ringFx=1, ringFy=1;
+function placeCollar(el,p){
+  const r=G.PIN_R*2.0;
+  el.setAttribute('cx',(p[0]+2).toFixed(2));
+  el.setAttribute('cy',(p[1]+3).toFixed(2));
+  el.setAttribute('rx',(r*ringFx).toFixed(2));
+  el.setAttribute('ry',(r*ringFy).toFixed(2));
+}
+let screenMap={ox:0,oy:0,s:1};
+function render(){
+  computeState();
+  const v=viewCur;
+  const cam=camBasis(v.az,v.el);
+  const gap=G.GAP0+v.spread;
+  const z={
+    A:0,
+    B:G.T+gap,
+    C:2*(G.T+gap),
+    cam:3*(G.T+gap)+8
+  };
+  const FZ0=z.A-34, FZ1=z.cam+44;   // 栅杆横梁两端
+  const P=(x,y,zz)=>[
+    x*cam.r[0]+y*cam.r[1]+zz*cam.r[2],
+    -(x*cam.v[0]+y*cam.v[1]+zz*cam.v[2])
+  ];
+  const M=[cam.r[0],-cam.v[0],-cam.r[1],cam.v[1]];
+  const matStr=M.map(n=>n.toFixed(5)).join(' ');
+  ringFx=Math.hypot(M[0],M[2]); ringFy=Math.hypot(M[1],M[3]);
+
+  const wAng={A:state.w.A,B:state.w.B,C:state.w.C,cam:state.dial};
+  const fAng={A:ANG.flyA,B:ANG.flyB,C:ANG.flyC,cam:null};
+  const pAng={A:ANG.pinA,B:ANG.pinB,C:ANG.pinC,cam:ANG.camPin};
+
+  /* ---- 主轴分段几何：先算，用于遮挡顺序 ---- */
+  const zTail=z.A-G.SHAFT_BACK;
+  const zHead=z.cam+G.SHAFT_FRONT;
+  const shaftSegs=[
+    {k:'tail',z0:zTail,z1:z.A-G.T/2-1},
+    {k:'ab',z0:z.A+G.T/2,z1:z.B-G.T/2},
+    {k:'bc',z0:z.B+G.T/2,z1:z.C-G.T/2},
+    {k:'cc',z0:z.C+G.T/2,z1:z.cam-G.CAM_T/2},
+    {k:'head',z0:z.cam+G.CAM_T/2,z1:zHead}
+  ];
+
+  /* ---- 可见性：间隙越大，轮片之间的驱动销越“看得见” ---- */
+  const spreadNorm=clamp(v.spread/G.SPREAD,0,1);
+  const linkOpacity=spreadNorm*0.42;
+
+  /* ---- 轮片 ---- */
+  // 场景层级已在 boot 中固定，这里只更新变换，避免每帧重排 DOM
+
+  for(const s of shaftSegs){
+    const o=shaft[s.k];
+    const p0=P(0,0,s.z0), p1=P(0,0,s.z1);
+    for(const ln of [o.base,o.mid,o.hi]){
+      ln.setAttribute('x1',p0[0].toFixed(2)); ln.setAttribute('y1',p0[1].toFixed(2));
+      ln.setAttribute('x2',p1[0].toFixed(2)); ln.setAttribute('y2',p1[1].toFixed(2));
+    }
+  }
+  // 主轴前端盖
+  {
+    const p=P(0,0,zHead);
+    const ex=Math.hypot(M[0],M[2])*G.SHAFT, ey=Math.hypot(M[1],M[3])*G.SHAFT;
+    const c=shaft.cap.el;
+    c.setAttribute('cx',p[0].toFixed(2)); c.setAttribute('cy',p[1].toFixed(2));
+    c.setAttribute('rx',ex.toFixed(2)); c.setAttribute('ry',Math.max(2,ey).toFixed(2));
+  }
+
+  /* ---- 三片轮片 + 凸轮 ---- */
+  const featOpacity=(0.28+0.72*spreadNorm).toFixed(2);
+  for(const k of ['A','B','C']){
+    const part=parts[k];
+    part.gFeat.setAttribute('opacity',featOpacity);
+    const zc=z[k], zf=zc+G.T/2, zb=zc-G.T/2;
+    const fc=P(0,0,zf), bc=P(0,0,zb);
+    part.gBody.setAttribute('transform',`translate(${bc[0].toFixed(2)} ${bc[1].toFixed(2)}) matrix(${matStr} 0 0)`);
+    part.gFace.setAttribute('transform',`translate(${fc[0].toFixed(2)} ${fc[1].toFixed(2)}) matrix(${matStr} 0 0) rotate(${wAng[k].toFixed(3)})`);
+
+    // 驱动销：位于轮片背面、伸入下游间隙
+    const aPin=(pAng[k]+wAng[k])*D2R;
+    const rp=G.PIN_RAD;
+    const q0=P(rp*Math.sin(aPin),rp*Math.cos(aPin),zb-1);
+    const q1=P(rp*Math.sin(aPin),rp*Math.cos(aPin),zb-1-G.PIN_LEN);
+    part.pin.setAttribute('x1',q0[0].toFixed(2)); part.pin.setAttribute('y1',q0[1].toFixed(2));
+    part.pin.setAttribute('x2',q1[0].toFixed(2)); part.pin.setAttribute('y2',q1[1].toFixed(2));
+    part.pinTip.setAttribute('cx',q1[0].toFixed(2)); part.pinTip.setAttribute('cy',q1[1].toFixed(2));
+    {
+      const dx=5,dy=7;   // 投影方向：光源在左上
+      setLine(part.pinShadow,q0,q1,dx,dy);
+      setLine(part.pinOut,q0,q1); setLine(part.pin,q0,q1); setLine(part.pinHi,q0,q1);
+      part.pinTip.setAttribute('cx',q1[0].toFixed(2));
+      part.pinTip.setAttribute('cy',q1[1].toFixed(2));
+      placeCollar(part.pinCollar,q0);
+    }
+    part.gPin.setAttribute('opacity','1');
+
+    // 拨爪：轮片前端面、伸入上游间隙
+    const aFly=(fAng[k]+wAng[k])*D2R;
+    const p0=P(G.FLY_IN*Math.sin(aFly),G.FLY_IN*Math.cos(aFly),zf+G.FLY_Z);
+    const p1=P(G.FLY_OUT*Math.sin(aFly),G.FLY_OUT*Math.cos(aFly),zf+G.FLY_Z);
+    for(const ln of [part.flyLine,part.flyCore]){
+      ln.setAttribute('x1',p0[0].toFixed(2)); ln.setAttribute('y1',p0[1].toFixed(2));
+      ln.setAttribute('x2',p1[0].toFixed(2)); ln.setAttribute('y2',p1[1].toFixed(2));
+    }
+    {
+      const dx=5,dy=7;
+      part.flySh.setAttribute('x1',(p0[0]+dx).toFixed(2)); part.flySh.setAttribute('y1',(p0[1]+dy).toFixed(2));
+      part.flySh.setAttribute('x2',(p1[0]+dx).toFixed(2)); part.flySh.setAttribute('y2',(p1[1]+dy).toFixed(2));
+    }
+    // 拾取高亮：C 被凸轮拾取、B 被 C、A 被 B
+    const active=state.picked[k];
+    part.flyLine.setAttribute('stroke',active?'#ffd58a':PALETTE[k].edge);
+    part.flyGlow.setAttribute('opacity',active?0.85:0);
+    const midR=(G.FLY_IN+G.FLY_OUT)/2;
+    const pm=P(midR*Math.sin(aFly),midR*Math.cos(aFly),zf+G.FLY_Z);
+    part.flyGlow.setAttribute('cx',pm[0].toFixed(2));
+    part.flyGlow.setAttribute('cy',pm[1].toFixed(2));
+
+    // 接触连线：本片驱动销 → 下游轮片拨爪（仅爆炸视图明显）
+    const downstream=k==='C'?'B':(k==='B'?'A':null);
+    const L=part.link, LD=part.linkDot;
+    if(downstream){
+      const dz=z[downstream]-z[k];
+      // 只有两片已经同步（下游被拾取）才画连线
+      const linked=state.picked[downstream];
+      L.setAttribute('opacity',linked?linkOpacity.toFixed(2):0);
+      LD.setAttribute('opacity',linked?linkOpacity.toFixed(2):0);
+      if(linked){
+        const a2=(pAng[k]+wAng[k])*D2R;
+        const s0=P(rp*Math.sin(a2),rp*Math.cos(a2),zb-1-G.PIN_LEN/2);
+        const s1=P(rp*Math.sin(a2),rp*Math.cos(a2),z[downstream]+G.T/2+G.FLY_Z);
+        L.setAttribute('x1',s0[0].toFixed(2)); L.setAttribute('y1',s0[1].toFixed(2));
+        L.setAttribute('x2',s1[0].toFixed(2)); L.setAttribute('y2',s1[1].toFixed(2));
+        LD.setAttribute('cx',s1[0].toFixed(2)); LD.setAttribute('cy',s1[1].toFixed(2));
+      }
+      void dz;
+    }else{
+      L.setAttribute('opacity',0); LD.setAttribute('opacity',0);
+    }
+  }
+
+  /* ---- 凸轮 ---- */
+  {
+    const part=parts.CAM;
+    part.gFeat.setAttribute('opacity',(0.4+0.6*spreadNorm).toFixed(2));
+    const zc=z.cam, zf=zc+G.CAM_T/2, zb=zc-G.CAM_T/2;
+    const fc=P(0,0,zf), bc=P(0,0,zb);
+    part.gBody.setAttribute('transform',`translate(${bc[0].toFixed(2)} ${bc[1].toFixed(2)}) matrix(${matStr} 0 0)`);
+    part.gFace.setAttribute('transform',`translate(${fc[0].toFixed(2)} ${fc[1].toFixed(2)}) matrix(${matStr} 0 0) rotate(${state.dial.toFixed(3)})`);
+
+    const aPin=(pAng.cam+state.dial)*D2R;
+    const rp=G.PIN_RAD;
+    const q0=P(rp*Math.sin(aPin),rp*Math.cos(aPin),zb-1);
+    const q1=P(rp*Math.sin(aPin),rp*Math.cos(aPin),zb-1-G.PIN_LEN);
+    part.pin.setAttribute('x1',q0[0].toFixed(2)); part.pin.setAttribute('y1',q0[1].toFixed(2));
+    part.pin.setAttribute('x2',q1[0].toFixed(2)); part.pin.setAttribute('y2',q1[1].toFixed(2));
+    part.pinTip.setAttribute('cx',q1[0].toFixed(2)); part.pinTip.setAttribute('cy',q1[1].toFixed(2));
+    {
+      setLine(part.pinShadow,q0,q1,5,7);
+      setLine(part.pinOut,q0,q1); setLine(part.pin,q0,q1); setLine(part.pinHi,q0,q1);
+      part.pinTip.setAttribute('cx',q1[0].toFixed(2));
+      part.pinTip.setAttribute('cy',q1[1].toFixed(2));
+      placeCollar(part.pinCollar,q0);
+    }
+    part.gPin.setAttribute('opacity','1');
+  }
+
+  /* ---- 栅杆 ---- */
+  {
+    // 栅杆是沿轴向横跨轮片组的横梁：三缺口同时对准时整体下落 24，指爪进入缺口
+    const drop=fenceDrop;
+    const yBar=G.FENCE_Y-G.FENCE_DROP*drop;
+    const b0=P(0,yBar,FZ0), b1=P(0,yBar,FZ1);
+    for(const ln of [fence.sh,fence.bar,fence.hi]){
+      ln.setAttribute('x1',b0[0].toFixed(2)); ln.setAttribute('y1',b0[1].toFixed(2));
+      ln.setAttribute('x2',b1[0].toFixed(2)); ln.setAttribute('y2',b1[1].toFixed(2));
+    }
+    for(const k of ['A','B','C']){
+      const f=fence.fingers[k];
+      const fz=z[k]+G.T/2;
+      const top=P(0,yBar,fz);
+      const tip=P(0,yBar-G.FENCE_NUB,fz);
+      for(const ln of [f.sh,f.line]){
+        ln.setAttribute('x1',top[0].toFixed(2)); ln.setAttribute('y1',top[1].toFixed(2));
+        ln.setAttribute('x2',tip[0].toFixed(2)); ln.setAttribute('y2',tip[1].toFixed(2));
+      }
+      f.tip.setAttribute('cx',tip[0].toFixed(2)); f.tip.setAttribute('cy',tip[1].toFixed(2));
+      f.line.setAttribute('stroke',state.aligned?'#ffd58a':'#d5a95f');
+    }
+  }
+
+  /* ---- 自适应取景 ---- */
+  const ex=R=>Math.hypot(M[0],M[2])*R, ey=R=>Math.hypot(M[1],M[3])*R;
+  let minX=1e9,maxX=-1e9,minY=1e9,maxY=-1e9;
+  const acc=(p,px,py)=>{minX=Math.min(minX,p[0]-px);maxX=Math.max(maxX,p[0]+px);
+                        minY=Math.min(minY,p[1]-py);maxY=Math.max(maxY,p[1]+py);};
+  for(const k of ['A','B','C']) acc(P(0,0,z[k]),ex(G.R),ey(G.R));
+  acc(P(0,0,z.cam),ex(G.CAM_R),ey(G.CAM_R));
+  acc(P(0,0,zTail),ex(G.SHAFT*1.2),ey(G.SHAFT*1.2));
+  acc(P(0,0,zHead),ex(G.SHAFT*1.4),ey(G.SHAFT*1.4));
+  acc(P(0,G.FENCE_Y,FZ0),10,10);
+  acc(P(0,G.FENCE_Y,FZ1),10,10);
+  for(const k of ['A','B','C']) acc(P(0,G.R-4,z[k]+G.T/2),8,8);
+
+  const AREA={x:42,y:84,w:930,h:566};
+  const bw=Math.max(1,maxX-minX), bh=Math.max(1,maxY-minY);
+  const s=Math.min(AREA.w/bw,AREA.h/bh);
+  const ox=AREA.x+(AREA.w-bw*s)/2-minX*s;
+  const oy=AREA.y+(AREA.h-bh*s)/2-minY*s;
+  scene.setAttribute('transform',`translate(${ox.toFixed(2)} ${oy.toFixed(2)}) scale(${s.toFixed(4)})`);
+  screenMap={ox,oy,s};
+  const S=p=>[ox+p[0]*s,oy+p[1]*s];
+
+  /* ---- A/B/C 标注 ---- */
+  const items=[];
+  const ANCHOR_ANGLE={A:34,B:72,C:112};
+  for(const k of ['A','B','C']){
+    const ang=ANCHOR_ANGLE[k]*Math.PI/180;
+    const anchorWorld=P(G.R*Math.sin(ang),G.R*Math.cos(ang),z[k]+G.T/2);
+    const a=S(anchorWorld);
+    items.push({k,a});
+  }
+  items.sort((p,q)=>p.a[1]-q.a[1]);
+  const LABEL_X=1032;
+  let lastY=-1e9;
+  for(const it of items){
+    const y=Math.max(it.a[1],lastY+34);
+    lastY=y;
+    const L=labels.wheels[it.k];
+    const tx=LABEL_X;
+    L.line.setAttribute('x1',it.a[0].toFixed(1)); L.line.setAttribute('y1',it.a[1].toFixed(1));
+    L.line.setAttribute('x2',(tx-8).toFixed(1)); L.line.setAttribute('y2',(y-8).toFixed(1));
+    L.dot.setAttribute('cx',it.a[0].toFixed(1)); L.dot.setAttribute('cy',it.a[1].toFixed(1));
+    L.box.setAttribute('x',tx); L.box.setAttribute('y',y-24);
+    L.box.setAttribute('width',106);
+    L.txt.setAttribute('x',tx+24); L.txt.setAttribute('y',y-3);
+    L.dotc.setAttribute('cx',tx+13); L.dotc.setAttribute('cy',y-10);
+    // 拾取状态小字
+    L.txt.textContent='轮片 '+it.k+(state.picked[it.k]?' · 已拾取':'');
+    L.box.setAttribute('width',state.picked[it.k]?142:106);
+  }
+
+  /* ---- 局部小标签 ---- */
+  // 驱动销（跟随凸轮销，叠装视图里随透视层淡出）
+  labels.tags.pin.tg.setAttribute('opacity',(0.35+0.65*spreadNorm).toFixed(2));
+  {
+    const aPin=(ANG.camPin+state.dial)*D2R;
+    const tip=P(G.PIN_RAD*Math.sin(aPin),G.PIN_RAD*Math.cos(aPin),z.cam-G.CAM_T/2-1-G.PIN_LEN);
+    const t=labels.tags.pin, tp=S(tip);
+    const bx=tp[0]+16, by=tp[1]-44;
+    placeTag(t,bx,by,tp[0]+6,tp[1]-10);
+  }
+  // 主轴
+  {
+    const tip=P(0,0,zHead);
+    const t=labels.tags.shaft, tp=S(tip);
+    const bx=tp[0]-8, by=tp[1]+20;
+    placeTag(t,bx,by,tp[0]+8,tp[1]+10);
+  }
+  // 缺口（轮片 C 的缺口中点）
+  {
+    const a=(NOTCH.C+state.w.C)*D2R, r=(G.R+G.NOTCH_IN)/2;
+    const tip=P(r*Math.sin(a),r*Math.cos(a),z.C+G.T/2);
+    const t=labels.tags.notch, tp=S(tip);
+    const bx=tp[0]+26, by=tp[1]+26;
+    placeTag(t,bx,by,tp[0]+10,tp[1]+12);
+  }
+
+  /* ---- HTML 面板 ---- */
+  updatePanel();
+  updateInset();
+  updateDial();
+}
+
+function placeTag(t,bx,by,ax,ay){
+  bx=clamp(bx,12,1240-t.w-12);
+  by=clamp(by,8,690);
+  t.box.setAttribute('x',bx.toFixed(1)); t.box.setAttribute('y',by.toFixed(1));
+  t.box.setAttribute('width',t.w.toFixed(1));
+  t.txt.setAttribute('x',(bx+8).toFixed(1)); t.txt.setAttribute('y',(by+15.5).toFixed(1));
+  t.line.setAttribute('x1',(bx+(ax>bx?t.w:0)).toFixed(1)); t.line.setAttribute('y1',(by+11).toFixed(1));
+  t.line.setAttribute('x2',ax.toFixed(1)); t.line.setAttribute('y2',ay.toFixed(1));
+}
+
+/* =====================================================================
+   7. 面板 / 时间轴 / 拨盘表
+   ===================================================================== */
+const STAGES=[
+  {at:0,   name:'初始置位',
+   text:'拨盘开始转动，驱动凸轮与驱动销同步旋转；驱动销尚未接触轮片 C 的拨爪。'},
+  {at:T_C, name:'拾取轮片 C',
+   text:'驱动销在 120° 处接触轮片 C 的拨爪，C 被拾取，开始与驱动凸轮同步转动；A、B 仍静止。'},
+  {at:T_B, name:'C 带动轮片 B',
+   text:'轮片 C 转过近一圈后，C 的驱动销在约 480° 处接触轮片 B 的拨爪，B 被拾取；此后 B、C 同步。'},
+  {at:T_A, name:'B 带动轮片 A',
+   text:'轮片 B 再转过近一圈，在约 840° 处带动轮片 A；三片轮片全部加入转动，相对角度不再变化。'},
+  {at:1076, name:'三缺口对齐 · 开启',
+   text:'三片缺口同时转到栅杆下方，栅杆落入缺口，锁闩获得退回条件。此时三片的角度差正是开启所需的组合。'}
+];
+
+function stageIndex(){
+  const d=state.dial;
+  let idx=0;
+  for(let i=0;i<STAGES.length;i++) if(d>=STAGES[i].at) idx=i;
+  if(d>=T_OPEN-0.01) idx=STAGES.length-1;
+  return idx;
+}
+
+function updatePanel(){
+  const d=state.dial;
+  setText($('angleBig'),fmt1(d));
+  setText($('angleSmall'),Math.round(d));
+  setText($('turns'),(d/360).toFixed(2));
+  const si=stageIndex();
+  setText($('stageMini'),(si+1)+' / 5');
+  const pickedCount=(state.picked.A?1:0)+(state.picked.B?1:0)+(state.picked.C?1:0);
+  setText($('pickedMini'),pickedCount+' / 3');
+  setText($('roCam'),fmt1(d)+'°');
+  setText($('roStage'),(si+1)+' / 5 · '+STAGES[si].name);
+  setText($('roAlign'),state.aligned?'是':'否');
+  setText($('roView'),state.view==='exploded'?'爆炸视图':'同轴叠装视图');
+  setText($('viewName'),state.view==='exploded'?'爆炸视图':'同轴叠装视图');
+  setText($('viewPill'),state.view==='exploded'?'EXPLODED':'COAXIAL');
+
+  setText($('aCam'),fmt1(d)+'°');
+  setText($('aA'),fmt1(state.w.A)+'°');
+  setText($('aB'),fmt1(state.w.B)+'°');
+  setText($('aC'),fmt1(state.w.C)+'°');
+
+  const setTag=(id,on,txt)=>{
+    const el=$(id);
+    if(el.__t!==txt+on){ el.textContent=txt; el.__t=txt+on; }
+    el.classList.toggle('on',!!on);
+    el.classList.toggle('free',!on);
+  };
+  setTag('sA',state.picked.A,state.picked.A?'已拾取 · 同步':'未拾取');
+  setTag('sB',state.picked.B,state.picked.B?'已拾取 · 同步':'未拾取');
+  setTag('sC',state.picked.C,state.picked.C?'已拾取 · 同步':'未拾取');
+
+  const dText=fmt1(d)+'°';
+  if(dText!==lastAngleStr){
+    lastAngleStr=dText;
+    $('dial').value=String(d);
+    $('dial').setAttribute('aria-valuetext',dText);
+    $('tlFill').style.width=(d/T_OPEN*100).toFixed(2)+'%';
+    const ticks=[...document.querySelectorAll('#timeline .t')];
+    const ats=[0,T_C,T_B,T_A,T_OPEN];
+    ticks.forEach((t,i)=>t.classList.toggle('on',d>=ats[i]-0.001));
+  }
+
+  setText($('stageTag'),'阶段 '+(si+1)+'/5');
+  $('stageTag').classList.toggle('gold',si===4);
+  setText($('stageText'),STAGES[si].text);
+  $('btnNext').disabled=d>=T_OPEN-0.01;
+}
+
+/* =====================================================================
+   8. 缺口/栅杆/锁闩俯视图
+   ===================================================================== */
+const INS={cx:160,cy:104,radii:{A:76,B:60,C:44},built:false};
+function buildInset(){
+  const g=$('insRings');
+  INS.groups={};
+  for(const k of ['A','B','C']){
+    const path=svg('path',{fill:'none',stroke:PALETTE[k].base,'stroke-width':12,'stroke-linecap':'butt'},g);
+    INS.groups[k]={path};
+  }
+  INS.built=true;
+}
+function labelPos(k){
+  const r=INS.radii[k];
+  const p=polI(-118,r);
+  const lab=INS.groups[k].lab;
+  lab.setAttribute('x',INS.cx+p[0]); lab.setAttribute('y',INS.cy+p[1]+3);
+  lab.textContent=k;
+}
+function polI(deg,r){ const a=deg*D2R; return [r*Math.sin(a),-r*Math.cos(a)]; }
+function arcI(r,a0,a1){
+  const p0=polI(a0,r), p1=polI(a1,r);
+  const large=(((a1-a0)%360)+360)%360>180?1:0;
+  return `M${(INS.cx+p0[0]).toFixed(1)} ${(INS.cy+p0[1]).toFixed(1)} `+
+         `A${r} ${r} 0 ${large} 1 ${(INS.cx+p1[0]).toFixed(1)} ${(INS.cy+p1[1]).toFixed(1)}`;
+}
+let insAlignedCount=0;
+function updateInset(){
+  const h=G.NOTCH_HALF;
+  let count=0;
+  for(const k of ['A','B','C']){
+    const a=state.notch[k];
+    const path=INS.groups[k].path;
+    // 材料弧：从缺口顺时针一侧绕到另一侧（长弧），缺口处断开
+    path.setAttribute('d',arcI(INS.radii[k],a+h,a-h+360));
+    path.setAttribute('stroke',PALETTE[k].base);
+    path.setAttribute('stroke-opacity',state.picked[k]?0.95:0.42);
+    if(Math.abs(norm180(a))<=ALIGN_TOL) count++;
+  }
+  insAlignedCount=count;
+
+  // 栅杆从外向内依次被 A、B、C 挡住：只有前一片缺口对准，指爪才能继续下探
+  let depth=0;
+  const ok=k=>Math.abs(norm180(state.notch[k]))<=ALIGN_TOL;
+  if(ok('A')){ depth=1; if(ok('B')){ depth=2; if(ok('C')) depth=3; } }
+  $('insFence').setAttribute('transform','translate(0 '+(depth*16)+')');
+  $('insBolt').setAttribute('transform',depth===3?'translate(14 0)':'translate(0 0)');
+  $('insBolt').setAttribute('opacity',depth===3?1:.55);
+  setText($('insCount'),count+' / 3 对齐');
+  setText($('insText'),
+    depth===3 ? '三缺口同时对准栅杆 → 栅杆落入 → 锁闩可退回'
+    : depth===2 ? '轮片 C 的缺口仍挡住栅杆（还差一片）'
+    : depth===1 ? '轮片 B 的缺口仍挡住栅杆'
+    : (count>0?'轮片 A 的缺口仍挡住栅杆':'三缺口尚未同时对准栅杆'));
+}
+
+/* =====================================================================
+   9. 拨盘小表
+   ===================================================================== */
+function buildDial(){
+  const g=$('dialTicks');
+  for(let i=0;i<12;i++){
+    const a=i*30, p1=pol(23,a), p2=pol(i%3===0?17:20,a);
+    svg('line',{x1:32+p1[0],y1:32+p1[1],x2:32+p2[0],y2:32+p2[1],class:'tick'},g);
+  }
+}
+function updateDial(){
+  const a=state.dial%360;
+  $('dialNeedle').setAttribute('transform',`rotate(${a.toFixed(2)} 32 32)`);
+}
+
+/* =====================================================================
+   10. 交互与动画
+   ===================================================================== */
+const MAXD=T_OPEN;
+let raf=null,lastT=0;
+
+function ensureLoop(){
+  if(raf==null){
+    lastT=performance.now();
+    raf=requestAnimationFrame(frame);
+  }
+}
+const easeInOut=p=>p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;
+
+/* 一步动画推进：与真实浏览器无关，便于确定性自测 */
+function update(dt){
+  let active=false;
+
+  if(state.playing){
+    state.dial=Math.min(MAXD,state.dial+95*dt);
+    if(state.dial>=MAXD-0.001){
+      state.dial=MAXD;
+      setPlaying(false);
+    }
+    active=true;
+  }
+
+  if(tween){
+    tween.elapsed+=dt*1000;
+    const p=clamp(tween.elapsed/tween.dur,0,1);
+    state.dial=lerp(tween.from,tween.to,easeInOut(p));
+    if(p>=1){ state.dial=tween.to; tween=null; }
+    active=true;
+  }
+
+  if(viewAnim){
+    viewAnim.elapsed+=dt*1000;
+    const p=clamp(viewAnim.elapsed/viewAnim.dur,0,1);
+    const e=easeInOut(p);
+    viewCur.spread=lerp(viewAnim.from.spread,viewAnim.to.spread,e);
+    viewCur.az=lerp(viewAnim.from.az,viewAnim.to.az,e);
+    viewCur.el=lerp(viewAnim.from.el,viewAnim.to.el,e);
+    if(p>=1){
+      viewCur.spread=viewAnim.to.spread;
+      viewCur.az=viewAnim.to.az;
+      viewCur.el=viewAnim.to.el;
+      viewAnim=null;
+    }
+    active=true;
+  }
+
+  computeState();
+  const target=state.aligned?1:0;
+  if(Math.abs(fenceDrop-target)>0.004){
+    fenceDrop+=(target-fenceDrop)*Math.min(1,dt*9);
+    active=true;
+  }else if(fenceDrop!==target){
+    fenceDrop=target;
+    active=true;
+  }
+
+  return active;
+}
+
+function frame(t){
+  const dt=Math.min(0.05,(t-lastT)/1000);
+  lastT=t;
+  const active=update(dt);
+  render();
+  if(active){ raf=requestAnimationFrame(frame); }
+  else { raf=null; }
+}
+
+function setPlaying(on){
+  state.playing=on;
+  const b=$('btnPlay');
+  b.textContent=on?'❚❚ 暂停':'▶ 自动播放';
+  b.classList.toggle('primary',!on);
+  b.setAttribute('aria-pressed',on?'true':'false');
+}
+
+function stopAllMotion(){
+  setPlaying(false);
+  tween=null;
+}
+function tweenTo(target,dur){
+  target=clamp(target,0,MAXD);
+  tween={from:state.dial,to:target,elapsed:0,dur:dur||Math.max(320,Math.min(1500,Math.abs(target-state.dial)*2.4))};
+  ensureLoop();
+}
+function jumpTo(target){
+  stopAllMotion();
+  state.dial=clamp(target,0,MAXD);
+  render();
+  ensureLoop();
+}
+
+function setView(v){
+  if(v===state.view && !viewAnim) return;
+  const prev=state.view;
+  state.view=v;
+  $('btnExploded').setAttribute('aria-pressed',v==='exploded'?'true':'false');
+  $('btnCoaxial').setAttribute('aria-pressed',v==='coaxial'?'true':'false');
+  viewAnim={
+    from:{...viewCur},
+    to:{...VIEWS[v]},
+    elapsed:0,
+    dur:prev===v?260:720
+  };
+  // 视图切换绝不触碰 dial / playing / tween
+  ensureLoop();
+  updatePanel();
+}
+
+/* ---- 事件 ---- */
+$('btnExploded').addEventListener('click',()=>setView('exploded'));
+$('btnCoaxial').addEventListener('click',()=>setView('coaxial'));
+$('dial').addEventListener('input',e=>{
+  stopAllMotion();
+  state.dial=clamp(parseFloat(e.target.value)||0,0,MAXD);
+  ensureLoop();
+});
+$('btnPlay').addEventListener('click',()=>{
+  if(state.playing){ setPlaying(false); return; }
+  tween=null;
+  if(state.dial>=MAXD-0.01) state.dial=0;
+  setPlaying(true);
+  ensureLoop();
+});
+$('btnNext').addEventListener('click',()=>{
+  stopAllMotion();
+  const ats=[T_C,T_B,T_A,T_OPEN];
+  const target=ats.find(a=>a>state.dial+1);
+  if(target!==undefined) tweenTo(target);
+});
+$('btnReset').addEventListener('click',()=>{
+  stopAllMotion();
+  tweenTo(0,760);
+});
+$('btnOpen').addEventListener('click',()=>{
+  stopAllMotion();
+  tweenTo(T_OPEN,1100);
+});
+window.addEventListener('keydown',e=>{
+  const tag=(e.target&&e.target.tagName||'').toLowerCase();
+  if(tag==='input'||tag==='textarea') return;
+  if(e.key==='1'){ setView('exploded'); }
+  else if(e.key==='2'){ setView('coaxial'); }
+  else if(e.code==='Space'){
+    e.preventDefault();
+    $('btnPlay').click();
+  }
+});
+
+/* =====================================================================
+   11. 初始化
+   ===================================================================== */
+function boot(){
+  buildDefs();
+  buildShaft();
+  buildWheel('A'); buildWheel('B'); buildWheel('C');
+  buildCam();
+  buildFence();
+  buildLabels();
+
+  // 固定绘制顺序：主轴分段与轮片交替，保证轴向遮挡关系正确
+  for(const g of [
+    shaft.tail.g,
+    parts.A.g,
+    shaft.ab.g,
+    parts.B.g,
+    shaft.bc.g,
+    parts.C.g,
+    shaft.cc.g,
+    parts.CAM.g,
+    shaft.head.g,
+    shaft.cap.g,
+    parts.A.gFeat, parts.B.gFeat, parts.C.gFeat, parts.CAM.gFeat,
+    fence.g
+  ]){ scene.appendChild(g); }
+
+  buildInset();
+  buildDial();
+
+  viewCur.spread=VIEWS.exploded.spread;
+  viewCur.az=VIEWS.exploded.az;
+  viewCur.el=VIEWS.exploded.el;
+
+  // 可选深链接：?view=coaxial&dial=1080 （便于演示/截图，不影响正常打开）
+  try{
+    const q=new URLSearchParams(location.search);
+    if(q.has('dial')){
+      state.dial=clamp(parseFloat(q.get('dial'))||0,0,MAXD);
+    }
+    if(q.get('view')==='coaxial'){
+      state.view='coaxial';
+      Object.assign(viewCur,VIEWS.coaxial);
+      $('btnExploded').setAttribute('aria-pressed','false');
+      $('btnCoaxial').setAttribute('aria-pressed','true');
+    }
+  }catch(e){}
+
+  computeState();
+  render();
+  ensureLoop();
+
+  // 供自动化验收/调试读取，不影响页面行为
+  window.__v3={
+    get state(){
+      return {
+        dial:state.dial, view:state.view, playing:state.playing,
+        wheelA:state.w.A, wheelB:state.w.B, wheelC:state.w.C,
+        notchA:state.notch.A, notchB:state.notch.B, notchC:state.notch.C,
+        pickedA:state.picked.A, pickedB:state.picked.B, pickedC:state.picked.C,
+        aligned:state.aligned, fenceDrop:fenceDrop,
+        spread:viewCur.spread, az:viewCur.az, el:viewCur.el
+      };
+    },
+    setDial(v,stopPlay){ if(stopPlay!==false) stopAllMotion(); jumpTo(v); },
+    snapView(v){                       // 调试/截图用：跳过过渡，直接落到目标视图
+      state.view=v; viewAnim=null;
+      Object.assign(viewCur,VIEWS[v]);
+      $('btnExploded').setAttribute('aria-pressed',v==='exploded'?'true':'false');
+      $('btnCoaxial').setAttribute('aria-pressed',v==='coaxial'?'true':'false');
+      render();
+    },
+    setCam(az,el,spread){ viewAnim=null; viewCur.az=az; viewCur.el=el; viewCur.spread=spread; render(); },
+    step(ms,n){                        // 调试：按固定步长推进动画，不依赖 rAF
+      const d=(ms||16)/1000, times=n||1;
+      for(let i=0;i<times;i++) update(d);
+      render();
+      return JSON.parse(JSON.stringify({
+        dial:state.dial, spread:viewCur.spread, az:viewCur.az, el:viewCur.el,
+        playing:state.playing, fenceDrop:fenceDrop, view:state.view
+      }));
+    },
+    renderNow(){ render(); },
+    setView,
+    next(){ $('btnNext').click(); },
+    reset(){ $('btnReset').click(); },
+    play(){ if(!state.playing) $('btnPlay').click(); },
+    pause(){ if(state.playing) $('btnPlay').click(); }
+  };
+}
+
+boot();
+})();
+</script>
+</body>
+</html>

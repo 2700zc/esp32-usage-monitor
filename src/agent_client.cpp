@@ -133,3 +133,92 @@ bool agFetchHost(AgentStatus& out, const char* host, uint16_t port, const char* 
   }
   return agApply(out, body.c_str(), false);
 }
+
+// ── 动作接口 ──
+// 只发预定义名字，token 走查询串（桥接同时校验）。失败按 HTTP 码分类，屏幕上
+// 要能区分"令牌不对"和"前台不是 ZCode"——两者的补救方式完全不同。
+AgActCode agSendAct(const char* name, const char* host, uint16_t port,
+                    const char* token, int& httpStatus) {
+  httpStatus = 0;
+  if (!name || !name[0])   return agActFailed;
+  if (!token || !token[0]) return agActNoToken;
+  if (!host || !host[0])   return agActNoHost;
+
+  char path[128];
+  snprintf(path, sizeof(path), "/act?name=%s&tok=%s", name, token);
+
+  String body;
+  // 聚焦是 PowerShell + UIA：预热后约 0.5-1.5 秒，冷启动实测 2.6-2.9 秒。
+  // 超时给到 6 秒，避免设备先放弃、桥接后脚又把键发出去。
+  int st = httpGetPlain("act", host, port, path, nullptr, 0, body, 6000);
+  httpStatus = st;
+  switch (st) {
+    case 200: return agActOk;
+    case 0:   return agActNetwork;
+    case 403: return agActDenied;
+    case 404: return agActOldBridge;
+    case 409: return agActForeground;
+    case 422: return agActNoEdit;
+    default:  return agActFailed;
+  }
+}
+
+// ── 清空最近一次语音粘贴 ──
+// 桥接只在"同一个前台窗口 + 距粘贴 2 分钟内"才回删，所以这里不需要再判断
+// 前台程序；把桥接返回的错误原样带到屏幕上，用户能直接看懂原因。
+bool agSendClear(const char* host, uint16_t port, const char* token,
+                 int& httpStatus, int& chars, char* err, size_t errSz) {
+  httpStatus = 0;
+  chars = 0;
+  if (err && errSz) err[0] = 0;
+
+  if (!token || !token[0]) {
+    if (err && errSz) snprintf(err, errSz, "未配置 act_token");
+    return false;
+  }
+  if (!host || !host[0]) {
+    if (err && errSz) snprintf(err, errSz, "还没找到电脑桥接");
+    return false;
+  }
+
+  char path[128];
+  snprintf(path, sizeof(path), "/clear?tok=%s", token);
+
+  String body;
+  int st = httpGetPlain("clear", host, port, path, nullptr, 0, body, 6000);
+  httpStatus = st;
+  if (st <= 0) {
+    if (err && errSz) snprintf(err, errSz, "连不上电脑桥接");
+    return false;
+  }
+
+  JsonDocument doc;
+  DeserializationError je = deserializeJson(doc, body);
+  if (!je) {
+    chars = doc["chars"] | 0;
+    if (st == 200 && (doc["ok"] | false)) return true;
+    const char* e = doc["error"] | "";
+    if (err && errSz) {
+      if (e[0]) snprintf(err, errSz, "%s", e);
+      else      snprintf(err, errSz, "清空失败 (HTTP %d)", st);
+    }
+    return false;
+  }
+
+  if (err && errSz) snprintf(err, errSz, "电脑返回异常 (HTTP %d)", st);
+  return false;
+}
+
+const char* agActName(AgActCode code) {
+  switch (code) {
+    case agActOk:         return "ok";
+    case agActNoToken:    return "no token";
+    case agActNoHost:     return "no bridge";
+    case agActNetwork:    return "network";
+    case agActDenied:     return "denied";
+    case agActForeground: return "foreground";
+    case agActNoEdit:     return "no focused input";
+    case agActOldBridge:  return "old bridge";
+    default:              return "failed";
+  }
+}

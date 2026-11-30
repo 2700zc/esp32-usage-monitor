@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import re
 import subprocess
 import sys
@@ -147,7 +148,8 @@ def pick_port(explicit: str | None, assume_yes: bool) -> str:
         "  1) USB-C 线是否支持数据传输（只能供电的线不会出现串口）；\n"
         "  2) 板子是否已上电；\n"
         "  3) 按住 BOOT，点一下 RESET，松开 BOOT，再重新运行本脚本。\n"
-        "蓝牙虚拟串口（COM3/COM4 之类）不能刷写。"
+        + ("蓝牙虚拟串口（COM3/COM4 之类）不能刷写。" if os.name == "nt"
+           else "蓝牙虚拟串口（/dev/cu.Bluetooth-Incoming-Port 之类）不能刷写。")
     )
 
 
@@ -180,7 +182,9 @@ def preflight(base: list[str], major: int, port: str) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="刷入 ESP32-S3 用量监视器固件")
-    ap.add_argument("--port", help="串口，例如 COM5；默认自动查找 VID 303A")
+    ap.add_argument("--port",
+                    help="串口，例如 COM5（Windows）/ /dev/cu.usbmodem1101（macOS）；"
+                         "默认自动查找 VID 303A")
     ap.add_argument("--file", help="要写入的 full.bin；默认找脚本旁边、dist/，再下载")
     ap.add_argument("--baud", default="460800", help="烧写波特率，默认 460800")
     ap.add_argument("--erase", action="store_true", help="先整片擦除（会清 WiFi、凭据和所有设置）")

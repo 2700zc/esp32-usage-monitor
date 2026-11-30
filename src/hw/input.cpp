@@ -66,6 +66,54 @@ bool hwInputInit() {
 #endif
 }
 
+#if BOARD_PWR_KEY_VIA_AXP
+// 2.16 的 PWR 键走 AXP2101 的 PKEY 边沿中断。GPIO16 那一路（PWRON 经
+// BSS138）在电池供电时不可靠；PMIC 的「短按」事件又可能把快速两连击合并成
+// 一次。原始边沿是锁存的，20ms 轮询不会漏，按下/抬起状态也能完整还原，
+// 所以长按（密码键盘连发）和双击都照常工作。
+static void scanKey1() {
+  const uint32_t now = millis();
+  static uint32_t pollMs   = 0;
+  static bool     down     = false;
+  static int8_t   gpioLast = -1;
+
+  s_a.wasPressed  = false;
+  s_a.wasReleased = false;
+
+  bool press = false, release = false;
+  if (now - pollMs >= 20) {
+    pollMs = now;
+    hwAxpPekeyEdges(press, release);
+  }
+
+  // GPIO16 只作为补充边沿：电池供电时它可能常高/常低，第一次读只记状态，
+  // 不把开机时的电平当成一次按下。
+  const bool gpio = digitalRead(PIN_KEY1) == HIGH;
+  bool gpioPress = false, gpioRelease = false;
+  if (gpioLast < 0) {
+    gpioLast = gpio;
+  } else {
+    gpioPress   = gpio && !gpioLast;
+    gpioRelease = !gpio && gpioLast;
+    gpioLast    = gpio;
+  }
+
+  // AXP 边沿是权威来源；GPIO 和 AXP 指向同一次按键时由 down 状态自然去重。
+  if ((press || gpioPress) && !down) {
+    down            = true;
+    s_a.isPressed   = true;
+    s_a.wasPressed  = true;
+    s_a.pressedAt   = now;
+    Serial.println("pwr: down");
+  }
+  if ((release || gpioRelease) && down) {
+    down            = false;
+    s_a.isPressed   = false;
+    s_a.wasReleased = true;
+    Serial.println("pwr: up");
+  }
+}
+#else
 static void scanKey1() {
   uint32_t now = millis();
 #if BOARD_KEY1_ACTIVE_HIGH
@@ -78,6 +126,7 @@ static void scanKey1() {
   if (s_a.wasPressed) s_a.pressedAt = now;
   s_a.isPressed = pressed;
 }
+#endif
 
 #if BOARD_HAS_KEY2
 static void scanKey2() {

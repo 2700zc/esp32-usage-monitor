@@ -13,6 +13,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 spec = importlib.util.spec_from_file_location("hook", "zcode-hook.py")
@@ -21,19 +22,21 @@ spec.loader.exec_module(hook)
 
 BASH = {"command": "git status --porcelain",
         "description": "Show working tree status in porcelain format"}
-CWD = r"C:\Users\admin\AppData\Local\Temp\zhooktest2"
+# 这些路径只是测试数据；按平台给一个当地的例子，免得在 macOS 上看到一堆 D:\
+REPO = os.path.join(tempfile.gettempdir(), "esp32-usage-monitor")
+CWD = os.path.join(tempfile.gettempdir(), "zhooktest2")
+UPLOAD_CMD = (f"pio run -e esp32-usage-monitor -t upload --upload-port "
+              f"{'COM5' if os.name == 'nt' else '/dev/cu.usbmodem1101'}")
 
 DETAIL_CASES = [
     ("Bash 短命令", "Bash", BASH, "git status --porcelain"),
-    ("Bash 长命令", "Bash",
-     {"command": "pio run -e esp32-usage-monitor -t upload --upload-port COM5"},
-     "pio run -e esp32-usage-monitor -t upload --upload-port COM5"),
+    ("Bash 长命令", "Bash", {"command": UPLOAD_CMD}, UPLOAD_CMD),
     ("Bash 带密钥", "Bash",
      {"command": 'curl -H "Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz012345" '
                  'https://api.example.com'},
      'curl -H "Authorization: Bearer …" https://api.example.com'),
     ("Bash 无命令", "Bash", {"description": "List files in the repo"}, "List files in the repo"),
-    ("Edit 文件", "Edit", {"file_path": r"D:\esp32\esp32-usage-monitor\src\main.cpp"}, "main.cpp"),
+    ("Edit 文件", "Edit", {"file_path": os.path.join(REPO, "src", "main.cpp")}, "main.cpp"),
     ("Write 新文件", "Write", {"file_path": "/tmp/foo/bar.txt"}, "bar.txt"),
     ("Grep", "Grep", {"pattern": "cfgAgentReady"}, "cfgAgentReady"),
     ("WebFetch", "WebFetch", {"url": "https://platform.deepseek.com/usage"}, "platform.deepseek.com"),
@@ -120,7 +123,7 @@ def smoke(label, stdin_bytes, want_event, close=True, deadline_ms=2500):
 
 def payload(event="PreToolUse", **kw):
     return json.dumps({"hook_event_name": event, "session_id": "smoke",
-                       "cwd": r"D:\esp32\esp32-usage-monitor", "tool_name": "Bash",
+                       "cwd": REPO, "tool_name": "Bash",
                        "tool_input": BASH, **kw}).encode()
 
 
