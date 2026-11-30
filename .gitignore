@@ -1,8 +1,10 @@
 .pio/
+.build/
 .vscode/
 .zcode/
 dist/
 *.bin
+*.log
 *.elf
 *.map
 compile_commands.json
@@ -13,3 +15,5 @@ tools/agent-bridge/*.log
 tools/agent-bridge/devices.json
 tools/agent-bridge/act.token
 tools/agent-bridge/volc.key
+tools/zcode-ui/.backup/
+tools/hardware-hub.log

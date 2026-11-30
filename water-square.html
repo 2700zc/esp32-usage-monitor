@@ -1,0 +1,759 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>480 × 480 · 水方块</title>
+<style>
+  :root { --canvas: min(84vmin, 760px); }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background: radial-gradient(120% 95% at 50% -12%, #1e3455 0%, #0c1626 40%, #05080f 72%, #03050a 100%);
+    font: 400 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: #cfe6ff;
+    -webkit-font-smoothing: antialiased;
+  }
+  .stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: clamp(12px, 2.2vmin, 26px);
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  #scene {
+    width: var(--canvas);
+    height: var(--canvas);
+    display: block;
+    cursor: grab;
+    touch-action: none;
+  }
+  #scene.dragging { cursor: grabbing; }
+  .btn {
+    position: relative;
+    width: clamp(52px, 8vmin, 62px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    border: 1px solid rgba(146, 202, 255, 0.26);
+    background:
+      radial-gradient(120% 120% at 30% 20%, rgba(150, 210, 255, 0.22), rgba(60, 120, 210, 0.06) 62%),
+      rgba(16, 30, 52, 0.72);
+    color: #d7ecff;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    box-shadow:
+      0 10px 34px -10px rgba(30, 110, 230, 0.65),
+      inset 0 1px 0 rgba(255, 255, 255, 0.16),
+      inset 0 -8px 18px -12px rgba(120, 200, 255, 0.5);
+    transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.3s, box-shadow 0.3s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .btn:hover {
+    transform: translateY(-2px);
+    border-color: rgba(170, 220, 255, 0.55);
+    box-shadow: 0 16px 40px -12px rgba(60, 150, 255, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  }
+  .btn:active { transform: translateY(0) scale(0.95); }
+  .btn:focus-visible { outline: 2px solid rgba(140, 205, 255, 0.85); outline-offset: 5px; }
+  .btn svg { width: 44%; height: 44%; display: block; }
+  .hint {
+    margin: -2px 0 0;
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    color: rgba(150, 190, 230, 0.42);
+  }
+</style>
+</head>
+<body>
+  <main class="stage">
+    <canvas id="scene" width="760" height="760" aria-label="装载蓝色水体的方块"></canvas>
+    <button class="btn" id="spin" type="button" aria-label="把方块拨转一下">
+      <svg id="spinIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M20.4 12.6a8.5 8.5 0 1 1-2.5-6.6"/>
+        <path d="M20.6 3.8v5.1h-5.1"/>
+      </svg>
+    </button>
+    <p class="hint">拖动方块转任意角度 · 点按钮拨一下</p>
+  </main>
+
+<script>
+(function () {
+  'use strict';
+
+  const cv = document.getElementById('scene');
+  const ctx = cv.getContext('2d');
+  const btn = document.getElementById('spin');
+  const icon = document.getElementById('spinIcon');
+
+  // ---------------------------------------------------------------- 尺寸
+  // 设计坐标系 760×760，中央一个 480×480 的方块，四周留出旋转的余量。
+  const DESIGN = 760;
+  const CX = DESIGN / 2;
+  const CY = DESIGN / 2;
+  const HALF = 240;          // 480 / 2
+  const RAD = 30;            // 圆角
+  const TAU = Math.PI * 2;
+
+  // ---------------------------------------------------------------- 水
+  const FILL = 0.66;                                  // 水量占比
+  const WATER_AREA = FILL * (HALF * 2) * (HALF * 2);  // 世界坐标下的水体面积
+
+  const DX = 3;                                       // 水面采样间隔
+  const NC = Math.ceil(DESIGN / DX) + 2;
+  const xOf = (i) => i * DX;
+
+  const eta = new Float32Array(NC);      // 水面相对水位的偏移（y 轴向下为正）
+  const vel = new Float32Array(NC);      // 上者的一阶导
+  const surf = new Float32Array(NC);     // 最终水面 y（水位 + 晃动 + 常态涌浪）
+  const tmp = new Float32Array(NC);
+  const spanTop = new Float32Array(NC);  // 该列方块的上下边界
+  const spanBot = new Float32Array(NC);
+  const valid = new Uint8Array(NC);
+
+  const WAVE_K = 70000 / (DX * DX);      // c²/dx²
+  const WAVE_DAMP = 0.7;                 // 速度阻尼
+  const VISC = 0.07;                     // 粘滞（压掉网格噪点）
+  const MAX_ETA = 150;
+  const AMBIENT = 34;                    // 环境微波
+  const DRIVE_A = 0.22;                  // 旋转角加速度 → 晃动
+  const DRIVE_W = 0.07;                  // 角速度 → 贴壁
+  const ANG_FRICTION = 2.0;              // 松手后角速度的衰减（1/s）
+  const ANG_MAX = 5.0;                   // 角速度上限（rad/s）
+  const LEVEL_K = 170, LEVEL_D = 24;     // 水位弹簧
+  const FIXED = 1 / 240;                 // 固定步长（波方程需要 CFL 余量）
+
+  let lo = 0, hi = NC - 1;
+  let xMin = 0, xMax = 0;
+  let theta = 0, omega = 0, omegaPrev = 0, alpha = 0;
+  let dragging = false, ptrAngle = 0, ptrTime = 0;
+  let level = 0, levelV = 0;
+  let time = 0;
+  let scale = 1;
+
+  // ---------------------------------------------------------------- 几何
+  const LOCAL = [[-HALF, -HALF], [HALF, -HALF], [HALF, HALF], [-HALF, HALF]];
+  const poly = [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }];
+
+  function updatePoly(t) {
+    const c = Math.cos(t), s = Math.sin(t);
+    for (let k = 0; k < 4; k++) {
+      const lx = LOCAL[k][0], ly = LOCAL[k][1];
+      poly[k].x = CX + lx * c - ly * s;
+      poly[k].y = CY + lx * s + ly * c;
+    }
+  }
+
+  // 多边形与半平面 y >= L 的交集面积（Sutherland–Hodgman + 鞋带公式）
+  const clx = new Float32Array(10);
+  const cly = new Float32Array(10);
+
+  function areaBelow(L) {
+    let n = 0;
+    for (let k = 0; k < 4; k++) {
+      const a = poly[k], b = poly[(k + 1) & 3];
+      const ain = a.y >= L, bin = b.y >= L;
+      if (ain) { clx[n] = a.x; cly[n] = a.y; n++; }
+      if (ain !== bin) {
+        const t = (L - a.y) / (b.y - a.y);
+        clx[n] = a.x + (b.x - a.x) * t;
+        cly[n] = L;
+        n++;
+      }
+    }
+    if (n < 3) return 0;
+    let area = 0;
+    for (let k = 0; k < n; k++) {
+      const j = (k + 1) % n;
+      area += clx[k] * cly[j] - clx[j] * cly[k];
+    }
+    return Math.abs(area) * 0.5;
+  }
+
+  // 二分求出「水量刚好等于 WATER_AREA」的水平水位
+  function solveLevel() {
+    let top = Infinity, bot = -Infinity;
+    for (let k = 0; k < 4; k++) {
+      if (poly[k].y < top) top = poly[k].y;
+      if (poly[k].y > bot) bot = poly[k].y;
+    }
+    let a = top - 1, b = bot + 1;
+    for (let i = 0; i < 26; i++) {
+      const m = (a + b) * 0.5;
+      if (areaBelow(m) > WATER_AREA) a = m; else b = m;
+    }
+    return (a + b) * 0.5;
+  }
+
+  // 每一列上方块的竖向跨度，同时得到方块的横向范围 lo..hi
+  function updateSpans() {
+    let f = -1, l = -1;
+    for (let i = 0; i < NC; i++) {
+      const x = xOf(i);
+      let top = Infinity, bot = -Infinity;
+      for (let k = 0; k < 4; k++) {
+        const a = poly[k], b = poly[(k + 1) & 3];
+        if ((a.x <= x && b.x > x) || (b.x <= x && a.x > x)) {
+          const t = (x - a.x) / (b.x - a.x);
+          const y = a.y + (b.y - a.y) * t;
+          if (y < top) top = y;
+          if (y > bot) bot = y;
+        }
+      }
+      if (top <= bot) {
+        valid[i] = 1;
+        spanTop[i] = top;
+        spanBot[i] = bot;
+        if (f < 0) f = i;
+        l = i;
+      } else {
+        valid[i] = 0;
+        spanTop[i] = 0;
+        spanBot[i] = 0;
+      }
+    }
+    if (f < 0) { f = 0; l = NC - 1; }
+    lo = f;
+    hi = l;
+
+    // 方块真实的左右边界，用来把水面补齐到壁面（列心会差半格）
+    xMin = Infinity;
+    xMax = -Infinity;
+    for (let k = 0; k < 4; k++) {
+      if (poly[k].x < xMin) xMin = poly[k].x;
+      if (poly[k].x > xMax) xMax = poly[k].x;
+    }
+  }
+
+  // 常态下的两道慢涌浪，保证静止时水面也在起伏
+  function swellAt(x) {
+    return 5.2 * Math.sin(x * 0.0165 - time * 1.15) +
+           3.4 * Math.sin(x * 0.0093 + time * 0.83 + 1.4);
+  }
+
+  function computeSurface() {
+    for (let i = lo; i <= hi; i++) surf[i] = level + eta[i] + swellAt(xOf(i));
+  }
+
+  // ---------------------------------------------------------------- 水波
+  function simulateWaves(dt) {
+    // 力也要限幅，甩得太狠不至于把水面顶到上限
+    const forceA = -Math.max(-160, Math.min(160, alpha)) * DRIVE_A;
+    const forceW = -Math.max(-5, Math.min(5, omega)) * DRIVE_W;
+
+    // 第一遍：用"上一时刻的水面"算加速度、更新速度。
+    // 位置必须在速度整场更新完之后再推，否则相邻列会读到半新半旧的水面，
+    // 那是个混合时间层的格式，会发散。
+    for (let i = lo; i <= hi; i++) {
+      if (!valid[i]) { eta[i] = 0; vel[i] = 0; continue; }
+      const rx = xOf(i) - CX;
+      // 壁面取镜像（自由端）：水会顺着壁面爬上去，而不是被钉死
+      const nl = i > lo ? eta[i - 1] : eta[i + 1];
+      const nr = i < hi ? eta[i + 1] : eta[i - 1];
+
+      let a = WAVE_K * (nl + nr - 2 * eta[i]);
+      a -= WAVE_DAMP * vel[i];
+      a += (forceA + forceW) * rx;
+      a += (Math.sin(time * 1.9 + rx * 0.012) * 0.7 +
+            Math.sin(time * 1.15 - rx * 0.006 + 1.7) * 0.5) * AMBIENT;
+
+      vel[i] += a * dt;
+      if (vel[i] > 4000) vel[i] = 4000;
+      else if (vel[i] < -4000) vel[i] = -4000;
+    }
+
+    // 第二遍：推进水面
+    for (let i = lo; i <= hi; i++) {
+      if (valid[i]) eta[i] += vel[i] * dt;
+    }
+
+    // 粘滞
+    for (let i = lo + 1; i < hi; i++) {
+      tmp[i] = eta[i] + VISC * (eta[i - 1] + eta[i + 1] - 2 * eta[i]);
+    }
+    for (let i = lo + 1; i < hi; i++) eta[i] = tmp[i];
+
+    // 壁面附近加一点点吸收，免得边角振铃一直攒能量
+    for (let k = 0; k < 2 && lo + k <= hi; k++) {
+      vel[lo + k] *= 0.995;
+      vel[hi - k] *= 0.995;
+    }
+
+    // 去掉均值 → 水量守恒（水面整体升降不改变体积）
+    let sum = 0, cnt = 0;
+    for (let i = lo; i <= hi; i++) {
+      if (!valid[i]) continue;
+      if (level + eta[i] < spanBot[i]) { sum += eta[i]; cnt++; }
+    }
+    if (cnt) {
+      const mean = sum / cnt;
+      for (let i = lo; i <= hi; i++) if (valid[i]) eta[i] -= mean;
+    }
+
+    // 限幅
+    let mx = 0;
+    for (let i = lo; i <= hi; i++) {
+      const v = Math.abs(eta[i]);
+      if (v > mx) mx = v;
+    }
+    if (mx > MAX_ETA) {
+      const k = MAX_ETA / mx;
+      for (let i = lo; i <= hi; i++) eta[i] *= k;
+    }
+  }
+
+  // ---------------------------------------------------------------- 气泡
+  const bubbles = [];
+  for (let i = 0; i < 28; i++) {
+    bubbles.push({ x: CX, y: CY, r: 4, sp: 1, ph: Math.random() * TAU, buoy: 8, a: 4 });
+  }
+
+  function respawn(b) {
+    for (let k = 0; k < 14; k++) {
+      const i = lo + Math.floor(Math.random() * (hi - lo + 1));
+      if (!valid[i]) continue;
+      const top = Math.max(surf[i], spanTop[i]) + 18;
+      const bot = spanBot[i] - 12;
+      if (bot - top < 14) continue;
+      b.x = xOf(i) + (Math.random() - 0.5) * DX * 2;
+      b.y = top + Math.random() * (bot - top);
+      b.r = 2.6 + Math.random() * 5.4;
+      b.sp = 0.6 + Math.random() * 1.8;
+      b.ph = Math.random() * TAU;
+      b.buoy = 3 + Math.random() * 11;
+      b.a = 2 + Math.random() * 6;
+      b.o = 0.3 + Math.random() * 0.4;
+      return;
+    }
+    b.x = CX;
+    b.y = CY;
+  }
+
+  function updateBubbles(dt) {
+    for (const b of bubbles) {
+      b.ph += b.sp * dt;
+      const rx = b.x - CX, ry = b.y - CY;
+      // 部分跟随方块自转 —— 看上去像被水体搅着走
+      const vx = -omega * ry * 0.35 + Math.cos(b.ph) * b.a;
+      const vy = omega * rx * 0.35 - b.buoy;
+      b.x += vx * dt;
+      b.y += vy * dt;
+
+      const i = Math.round(b.x / DX);
+      const out = i < lo || i > hi || !valid[i] ||
+                  b.y > spanBot[i] - 4 ||
+                  b.y < surf[i] + 6;
+      if (out) respawn(b);
+    }
+  }
+
+  // ---------------------------------------------------------------- 单步
+  function step(dt) {
+    time += dt;
+
+    // 旋转：拖动时角度由指针直接决定，松手后带惯性继续转、摩擦慢慢停下，
+    // 所以能停在任意角度。
+    if (dragging) {
+      // 手指/鼠标停住不动时，角速度也要跟着归零
+      omega *= Math.exp(-6 * dt);
+    } else {
+      omega *= Math.exp(-ANG_FRICTION * dt);
+      if (Math.abs(omega) < 0.004) omega = 0;
+      theta += omega * dt;
+    }
+    // 角加速度由角速度的差分得到（水靠它晃）
+    const dOmega = omega - omegaPrev;
+    omegaPrev = omega;
+    const inst = Math.max(-120, Math.min(120, dOmega / dt));
+    alpha += (inst - alpha) * (1 - Math.exp(-dt * 18));
+
+    updatePoly(theta);
+
+    // 水位跟着几何走，用弹簧追，块面变化时才会有那种"咕嘟"一下
+    const target = solveLevel();
+    const la = (target - level) * LEVEL_K - levelV * LEVEL_D;
+    levelV += la * dt;
+    level += levelV * dt;
+
+    updateSpans();
+    simulateWaves(dt);
+    computeSurface();
+    updateBubbles(dt);
+  }
+
+  // ---------------------------------------------------------------- 绘制
+  function traceBox(o, x, y, w, h, r) {
+    o.moveTo(x + r, y);
+    o.lineTo(x + w - r, y);
+    o.arcTo(x + w, y, x + w, y + r, r);
+    o.lineTo(x + w, y + h - r);
+    o.arcTo(x + w, y + h, x + w - r, y + h, r);
+    o.lineTo(x + r, y + h);
+    o.arcTo(x, y + h, x, y + h - r, r);
+    o.lineTo(x, y + r);
+    o.arcTo(x, y, x + r, y, r);
+    o.closePath();
+  }
+
+  function buildWaterPath() {
+    const p = new Path2D();
+    const x0 = xMin - 3, x1 = xMax + 3;
+    p.moveTo(x0, surf[lo]);
+    p.lineTo(xOf(lo), surf[lo]);
+    for (let i = lo + 1; i <= hi; i++) p.lineTo(xOf(i), surf[i]);
+    p.lineTo(x1, surf[hi]);
+    p.lineTo(x1, DESIGN + 80);
+    p.lineTo(x0, DESIGN + 80);
+    p.closePath();
+    return p;
+  }
+
+  function traceSurface(o, dy) {
+    o.moveTo(xMin - 3, surf[lo] + dy);
+    o.lineTo(xOf(lo), surf[lo] + dy);
+    for (let i = lo + 1; i <= hi; i++) o.lineTo(xOf(i), surf[i] + dy);
+    o.lineTo(xMax + 3, surf[hi] + dy);
+  }
+
+  const bubbleSprite = (function () {
+    const S = 128;
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d');
+    const R = S / 2 - 3;
+    const mx = S / 2, my = S / 2;
+
+    // 泡体
+    const body = g.createRadialGradient(S * 0.42, S * 0.38, R * 0.06, mx, my, R);
+    body.addColorStop(0, 'rgba(236,250,255,0.26)');
+    body.addColorStop(0.62, 'rgba(180,232,255,0.10)');
+    body.addColorStop(1, 'rgba(160,220,255,0.02)');
+    g.fillStyle = body;
+    g.beginPath();
+    g.arc(mx, my, R, 0, TAU);
+    g.fill();
+
+    // 泡壁
+    const ring = g.createLinearGradient(S * 0.2, S * 0.15, S * 0.82, S * 0.9);
+    ring.addColorStop(0, 'rgba(255,255,255,0.88)');
+    ring.addColorStop(0.5, 'rgba(205,242,255,0.32)');
+    ring.addColorStop(1, 'rgba(170,225,255,0.16)');
+    g.strokeStyle = ring;
+    g.lineWidth = R * 0.15;
+    g.beginPath();
+    g.arc(mx, my, R * 0.9, 0, TAU);
+    g.stroke();
+
+    // 高光点
+    g.fillStyle = 'rgba(255,255,255,0.85)';
+    g.beginPath();
+    g.ellipse(S * 0.38, S * 0.34, R * 0.15, R * 0.1, -0.6, 0, TAU);
+    g.fill();
+    return c;
+  })();
+
+  function drawCaustics() {
+    ctx.save();
+    ctx.translate(CX, CY);
+    ctx.rotate(theta);
+    ctx.globalCompositeOperation = 'lighter';
+    for (let k = 0; k < 4; k++) {
+      const t = time * 0.3 + k * 1.9;
+      const x = Math.sin(t * 0.8 + k) * 120;
+      const y = 40 + Math.cos(t * 0.62 + k * 2.1) * 130;
+      const r = 110 + 46 * Math.sin(t * 0.9 + k);
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, 'rgba(130,212,255,0.055)');
+      g.addColorStop(1, 'rgba(110,190,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawBubbles() {
+    ctx.save();
+    for (const b of bubbles) {
+      ctx.globalAlpha = b.o;
+      ctx.drawImage(bubbleSprite, b.x - b.r, b.y - b.r, b.r * 2, b.r * 2);
+    }
+    ctx.restore();
+  }
+
+  function render() {
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.clearRect(0, 0, DESIGN, DESIGN);
+
+    // 背后的环境光
+    const bg = ctx.createRadialGradient(CX, CY + 60, 30, CX, CY, 520);
+    bg.addColorStop(0, 'rgba(38,120,220,0.20)');
+    bg.addColorStop(0.55, 'rgba(20,60,140,0.07)');
+    bg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, DESIGN, DESIGN);
+
+    // 方块外壳 + 投影
+    ctx.save();
+    ctx.translate(CX, CY);
+    ctx.rotate(theta);
+    ctx.beginPath();
+    traceBox(ctx, -HALF, -HALF, HALF * 2, HALF * 2, RAD);
+    ctx.shadowColor = 'rgba(0,0,0,0.62)';
+    ctx.shadowBlur = 44;
+    ctx.shadowOffsetY = 26;
+    ctx.fillStyle = 'rgba(9,17,32,0.94)';
+    ctx.fill();
+    ctx.restore();
+
+    // ---- 裁剪进方块内部
+    ctx.save();
+    ctx.translate(CX, CY);
+    ctx.rotate(theta);
+    ctx.beginPath();
+    traceBox(ctx, -HALF, -HALF, HALF * 2, HALF * 2, RAD);
+    ctx.clip();
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+
+    // 玻璃内腔
+    const inner = ctx.createLinearGradient(0, CY - HALF * 1.42, 0, CY + HALF * 1.42);
+    inner.addColorStop(0, 'rgba(7,15,28,0.96)');
+    inner.addColorStop(1, 'rgba(3,7,15,0.99)');
+    ctx.fillStyle = inner;
+    ctx.fillRect(0, 0, DESIGN, DESIGN);
+
+    // ---- 水体
+    const water = buildWaterPath();
+    const wg = ctx.createLinearGradient(0, level - 24, 0, CY + HALF * 1.45);
+    wg.addColorStop(0, 'rgba(150,232,255,0.94)');
+    wg.addColorStop(0.12, 'rgba(72,178,250,0.95)');
+    wg.addColorStop(0.42, 'rgba(36,124,226,0.96)');
+    wg.addColorStop(0.74, 'rgba(18,68,170,0.97)');
+    wg.addColorStop(1, 'rgba(9,34,110,0.99)');
+    ctx.fillStyle = wg;
+    ctx.fill(water);
+
+    // ---- 水体内部：光斑 + 气泡
+    ctx.save();
+    ctx.clip(water);
+    drawCaustics();
+    drawBubbles();
+    ctx.restore();
+
+    // ---- 水面
+    ctx.save();
+    ctx.beginPath();
+    traceSurface(ctx, 0);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(150,225,255,0.10)';
+    ctx.lineWidth = 24;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(190,240,255,0.16)';
+    ctx.lineWidth = 8;
+    ctx.stroke();
+    ctx.shadowColor = 'rgba(120,215,255,0.95)';
+    ctx.shadowBlur = 14;
+    ctx.strokeStyle = 'rgba(238,252,255,0.88)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    // 水下二次折射线
+    ctx.save();
+    ctx.beginPath();
+    traceSurface(ctx, 8);
+    ctx.strokeStyle = 'rgba(170,238,255,0.14)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
+
+    // ---- 玻璃质感（随方块一起转）
+    ctx.save();
+    ctx.translate(CX, CY);
+    ctx.rotate(theta);
+
+    // 边缘暗角
+    const vig = ctx.createRadialGradient(0, 0, HALF * 0.5, 0, 0, HALF * 1.3);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(0,10,26,0.45)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(-HALF, -HALF, HALF * 2, HALF * 2);
+
+    // 顶部高光
+    const gloss = ctx.createLinearGradient(0, -HALF, 0, HALF * 0.25);
+    gloss.addColorStop(0, 'rgba(255,255,255,0.13)');
+    gloss.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gloss;
+    ctx.fillRect(-HALF, -HALF, HALF * 2, HALF * 1.3);
+
+    // 斜向反光
+    const spec = ctx.createLinearGradient(-HALF, -HALF, HALF * 0.1, HALF);
+    spec.addColorStop(0, 'rgba(255,255,255,0.09)');
+    spec.addColorStop(0.4, 'rgba(255,255,255,0.015)');
+    spec.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = spec;
+    ctx.fillRect(-HALF, -HALF, HALF * 2, HALF * 2);
+    ctx.restore();
+
+    ctx.restore();  // 结束裁剪
+
+    // ---- 边框（画在裁剪之外，让光晕透出去）
+    ctx.save();
+    ctx.translate(CX, CY);
+    ctx.rotate(theta);
+    ctx.beginPath();
+    traceBox(ctx, -HALF, -HALF, HALF * 2, HALF * 2, RAD);
+    ctx.strokeStyle = 'rgba(70,160,255,0.16)';
+    ctx.lineWidth = 9;
+    ctx.stroke();
+    const rim = ctx.createLinearGradient(0, -HALF, 0, HALF);
+    rim.addColorStop(0, 'rgba(205,238,255,0.78)');
+    rim.addColorStop(0.5, 'rgba(150,200,255,0.26)');
+    rim.addColorStop(1, 'rgba(120,180,255,0.52)');
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    // 按钮图标跟着方块转
+    icon.style.transform = 'rotate(' + (theta * 180 / Math.PI) + 'deg)';
+  }
+
+  // ---------------------------------------------------------------- 循环
+  let last = 0, acc = 0;
+
+  function advance(nowMs) {
+    if (!last) last = nowMs;
+    let dt = (nowMs - last) / 1000;
+    last = nowMs;
+    if (dt > 0.1) dt = 0.1;            // 切回标签页时不要追帧
+    acc += dt;
+    let guard = 0;
+    while (acc >= FIXED && guard++ < 40) {
+      step(FIXED);
+      acc -= FIXED;
+    }
+    render();
+  }
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    advance(now);
+  }
+
+  // 少数环境会暂停 requestAnimationFrame（后台标签、内嵌 webview），
+  // 用定时器兜底，免得画面直接冻住。
+  setInterval(function () {
+    if (performance.now() - last > 400) advance(performance.now());
+  }, 100);
+
+  // ---------------------------------------------------------------- 初始化
+  function reset() {
+    theta = 0;
+    omega = 0;
+    omegaPrev = 0;
+    alpha = 0;
+    dragging = false;
+    levelV = 0;
+    eta.fill(0);
+    vel.fill(0);
+    updatePoly(theta);
+    updateSpans();
+    level = solveLevel();
+    computeSurface();
+    for (const b of bubbles) respawn(b);
+  }
+
+  function resize() {
+    const rect = cv.getBoundingClientRect();
+    const css = Math.max(1, rect.width);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const px = Math.round(css * dpr);
+    if (cv.width !== px || cv.height !== px) {
+      cv.width = px;
+      cv.height = px;
+    }
+    scale = px / DESIGN;
+  }
+
+  // 按钮：拨一下。每次给的冲量都不一样，所以落点也是随机的任意角度。
+  function spin() {
+    const w = 3.0 + Math.random() * 1.5;
+    omega = Math.min(ANG_MAX, Math.max(-ANG_MAX, omega + w));
+  }
+
+  // ---- 拖动：抓住画面任意位置，绕方块中心转
+  function angleAt(e) {
+    const r = cv.getBoundingClientRect();
+    const x = ((e.clientX - r.left) / Math.max(1, r.width)) * DESIGN - CX;
+    const y = ((e.clientY - r.top) / Math.max(1, r.height)) * DESIGN - CY;
+    return Math.atan2(y, x);
+  }
+
+  cv.addEventListener('pointerdown', function (e) {
+    if (e.button) return;                       // 只认左键 / 触摸
+    dragging = true;
+    omega = 0;
+    ptrAngle = angleAt(e);
+    ptrTime = performance.now();
+    cv.classList.add('dragging');
+    try { cv.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件没有真实 pointerId */ }
+    e.preventDefault();
+  });
+
+  cv.addEventListener('pointermove', function (e) {
+    if (!dragging) return;
+    const a = angleAt(e);
+    let d = a - ptrAngle;
+    if (d > Math.PI) d -= TAU;
+    else if (d < -Math.PI) d += TAU;
+    ptrAngle = a;
+
+    const now = performance.now();
+    const dt = Math.min(0.06, Math.max(0.004, (now - ptrTime) / 1000));
+    ptrTime = now;
+
+    theta += d;
+    // 指针甩出来的角速度 → 水被"甩"动的力
+    const inst = d / dt;
+    omega = Math.min(ANG_MAX, Math.max(-ANG_MAX, omega * 0.75 + inst * 0.25));
+  });
+
+  function endDrag() {
+    if (!dragging) return;
+    dragging = false;
+    cv.classList.remove('dragging');
+    omega = Math.min(ANG_MAX, Math.max(-ANG_MAX, omega));
+  }
+
+  cv.addEventListener('pointerup', endDrag);
+  cv.addEventListener('pointercancel', endDrag);
+  cv.addEventListener('lostpointercapture', endDrag);
+
+  btn.addEventListener('click', spin);
+  window.addEventListener('resize', resize);
+
+  reset();
+  resize();
+
+  // 开场先给水面几下扰动，一进页面就在荡
+  for (let k = 0; k < 3; k++) {
+    vel[lo + Math.floor(Math.random() * (hi - lo + 1))] += (Math.random() - 0.5) * 110;
+  }
+
+  render();                            // 先同步画一帧，页面不会是空的
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

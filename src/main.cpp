@@ -2,12 +2,14 @@
 
 #include "config.h"
 #include "page_settings.h"
+#include "agent_face.h"
 #include "agent_client.h"
 #include "deepseek_client.h"
 #include "opencode_client.h"
 #include "commandcode_client.h"
 #include "usage_display.h"
 #include "page_water.h"
+#include "page_saver.h"
 #include "hw/hw.h"
 #include "hw/net.h"
 #include "hw/gesture.h"
@@ -42,6 +44,7 @@ static const uint32_t AGENT_POLL_MS     = 1000;
 static const uint32_t AGENT_POLL_MAX_MS = 30000;  // 桥接不在时最长退避到这个间隔
 // 桥接在状态变化时直接推到这个端口（要跟 bridge.py 的 --udp-port 一致）
 static const uint16_t AGENT_UDP_PORT    = 8788;
+static const uint32_t AGENT_FACE_FRAME_MS = 66;  // 15 FPS；只影响 Agent 表情页
 
 // 发现节奏：没找到时按 2/4/8/16/32 秒退避着喊，找到后每 60 秒确认一次
 // （PC 换了 IP 也能跟上）。扫段的每帧发送量限制它别把一帧撑爆。
@@ -81,8 +84,8 @@ static volatile uint32_t s_netGen      = 0;   // 每次连上 WiFi +1，任务�
 // CommandCode → DeepSeek），实验性的按键页放最后。没配齐凭据的服务商不生成
 // 页面（只配了 DeepSeek 就仍是单页，滑动无效果）；页面开关关掉的同样不生成——
 // s_pages 同时驱动绘制和 60 秒抓取轮次，所以"不显示"天然等于"不再请求"。
-enum class Prov : uint8_t { Agent, Oc, Cc, Ds, Send, Water };
-static Prov s_pages[6];
+enum class Prov : uint8_t { Agent, Oc, Cc, Ds, Send, Water, Saver };
+static Prov s_pages[7];
 static int  s_pageCount = 0;
 static int  s_page      = 0;
 
@@ -163,6 +166,7 @@ static void buildPages(const AppConfig& c) {
   if ((s_pageMask & PG_DS) && cfgDsReady(c)) s_pages[s_pageCount++] = Prov::Ds;
   if (s_pageMask & PG_SEND)                  s_pages[s_pageCount++] = Prov::Send;
   if (s_pageMask & PG_WATER)                 s_pages[s_pageCount++] = Prov::Water;
+  if (s_pageMask & PG_SAVER)                 s_pages[s_pageCount++] = Prov::Saver;
   if (s_page >= s_pageCount) s_page = 0;
 }
 
@@ -475,6 +479,7 @@ static void usageNetTask(void*) {
       case Prov::Agent: break;
       case Prov::Send:  break;
       case Prov::Water: break;
+      case Prov::Saver: break;   // 屏保页不取数据，时间是本机的
     }
     publishUsage();
     vTaskDelay(pdMS_TO_TICKS(USAGE_FETCH_GAP_MS));
@@ -496,8 +501,9 @@ static void drawCurrentPage(const char* ip, const char* netStatus) {
     case Prov::Cc: usageDisplayDrawCc(s_cc, ip, s_page, s_pageCount, netStatus); break;
     case Prov::Ds: usageDisplayDrawDs(s_ds, ip, s_page, s_pageCount, netStatus); break;
     case Prov::Send: usageDisplayDrawSend(s_agent, s_sendUi, ip, s_page, s_pageCount, netStatus); break;
-    // 水波页整页自绘到 480×480 帧缓冲，不走这里（见 loop 里的水页分支）
+    // 水波页 / 屏保页整页自绘到 480×480 帧缓冲，不走这里（见 loop 里的整页分支）
     case Prov::Water: break;
+    case Prov::Saver: break;
   }
 }
 
@@ -511,8 +517,9 @@ static bool currentPageHasData() {
     case Prov::Ds: return s_ds.valid;
     // 按键页没有"缓存数据"一说：断网时也要留在这一页，按下去会明确报连不上
     case Prov::Send: return true;
-    // 水波页不需要网络，断网也留在这一页
+    // 水波页 / 屏保页不需要网络，断网也留在这一页
     case Prov::Water: return true;
+    case Prov::Saver: return true;
   }
   return false;
 }
@@ -552,6 +559,7 @@ static void sendAction(int8_t action) {
 
 void setup() {
   hwInit();
+  agentFaceInit();
   voiceInputInit();
 
   spr.fillScreen(MAIN_BG);
@@ -646,6 +654,7 @@ void loop() {
     // 语音界面走 2× 信箱，只覆盖中间 368×448；水波页是整页自绘的，留着会
     // 在四周露出旧水纹。收掉它，语音结束后水页会重新 enter 铺满整屏。
     if (waterPageActive()) waterPageExit();
+    if (saverPageActive()) saverPageExit();
     static uint32_t lastVoiceDraw = 0;
     if (lastVoiceDraw == 0 || millis() - lastVoiceDraw >= 100) {
       voiceInputDraw();
@@ -745,8 +754,9 @@ void loop() {
 
   // ── 页面开关 ──
   if (s_inPageSettings) {
-    // 进设置页前先把水波页收掉：它画到了信箱区外，设置页只覆盖中间 368×448
+    // 进设置页前先把整页自绘的页面收掉：它们画到了信箱区外，设置页只覆盖中间 368×448
     if (waterPageActive()) waterPageExit();
+    if (saverPageActive()) saverPageExit();
     PageSettingsEvent ev = pgNone;
     if (s_pgSkipTick) {
       // 双击的第二下就是进入设置页的那一下，跳过它，别立刻移动选择行
@@ -838,6 +848,7 @@ void loop() {
   {
     const bool isWater = (s_pageCount > 0 && s_pages[s_page] == Prov::Water);
     if (isWater) {
+      if (saverPageActive()) saverPageExit();   // 两张整页图不能同时活着
       if (!waterPageActive()) waterPageEnter(now);
       waterPageTick(now);
       s_drawnPage      = s_page;
@@ -850,13 +861,30 @@ void loop() {
     if (waterPageActive()) waterPageExit();
   }
 
+  // ── 屏保页：电视测试卡 + 中央时钟，同样是整页自绘 ──
+  {
+    const bool isSaver = (s_pageCount > 0 && s_pages[s_page] == Prov::Saver);
+    if (isSaver) {
+      if (!saverPageActive()) saverPageEnter(now);
+      saverPageTick(now);
+      s_drawnPage      = s_page;
+      s_drawnConnected = s_wifiConnected;
+      s_lastDrawMs     = now;
+      delay(1);
+      return;
+    }
+    if (saverPageActive()) saverPageExit();
+  }
+
   // ── 按需重绘 ──
   // 以前每帧重绘 + 每帧推 480×480，就算没有网络请求也把主循环占满了。现在只有
   // 内容真的变了才画：翻页/数据更新/网络状态变化立即画，其余按 1 秒（状态页）
   // 或 10 秒（用量页，只有底部时钟和"多久前"会变）兜底刷新一次。
-  bool periodDue = (s_pageCount > 0 && s_pages[s_page] == Prov::Agent)
-                     ? (now - s_lastDrawMs >= 1000)
-                     : (now - s_lastDrawMs >= 10000);
+  const bool onAgent = (s_pageCount > 0 && s_pages[s_page] == Prov::Agent);
+  const bool agentAnimating = onAgent && s_agent.valid && agentFaceCanRender(s_agent.state);
+  const uint32_t drawPeriodMs = agentAnimating ? AGENT_FACE_FRAME_MS
+                               : onAgent ? 1000 : 10000;
+  bool periodDue = (now - s_lastDrawMs >= drawPeriodMs);
   bool pageChanged = (s_drawnPage != s_page);
   bool connChanged = (s_drawnConnected != s_wifiConnected);
 

@@ -12,7 +12,8 @@ enum : uint8_t {
   PG_DS    = 1u << 3,
   PG_SEND  = 1u << 4,   // 按键页（实验性），默认关闭
   PG_WATER = 1u << 5,   // 水波页（实验性，加速度计驱动），默认关闭
-  PG_ALL     = 0x3F,
+  PG_SAVER = 1u << 6,   // 屏保页（测试卡 + 时钟），默认关闭
+  PG_ALL     = 0x7F,
   // 缺省值：老设备升级后行为不变，实验性页面要手动打开才出现
   PG_DEFAULT = PG_AGENT | PG_OC | PG_CC | PG_DS,
 };
@@ -22,7 +23,7 @@ void    pageMaskSave(uint8_t mask);  // 调用方保证值确实变了
 
 struct PageSettings {
   uint8_t mask;      // PG_* 位组合
-  int8_t  sel;       // 0..5 = 设置项，6 = 完成
+  int8_t  sel;       // 0..7 = 设置项，8 = 完成
 };
 
 // 设置页的动作结果。WiFi 配置也收在这一页里，BOOT 在 WiFi 行上是「进入」

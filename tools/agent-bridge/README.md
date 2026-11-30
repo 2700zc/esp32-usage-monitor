@@ -48,6 +48,59 @@ python tools/agent-bridge/bridge.py
   firmware config:  "agent_url": "http://192.168.1.10:8787/agent"
 ```
 
+## macOS
+
+状态链路（hook → UDP → HTTP/UDP 推送 → 发现）是纯标准库、两边完全一样；
+只有"动这台电脑"的部分按平台分了两套实现：
+
+| 能力 | Windows | macOS |
+|---|---|---|
+| 前台应用 | Win32 `GetForegroundWindow` + exe 名 | `lsappinfo front` + 应用显示名（`ZCode`）|
+| 注入按键 | `SendInput` | `osascript … key code`（Return 36 / Esc 53 / 右 Option 61）|
+| 回车前聚焦输入框 | PowerShell + UIA，确认 `HasKeyboardFocus` | 不聚焦（AX 树不稳），靠用户已经点在输入框里 |
+| 剪贴板 | Win32 Clipboard | `pbcopy` / `pbpaste` |
+| 粘贴 | Ctrl+V | Cmd+V |
+
+白名单比的是应用名，所以 `--act-app` 在 macOS 上写 `zcode`（默认值已按平台取好），
+Windows 上原来是 `zcode.exe`；两边都写 `zcode` 也能匹配。
+
+安装与启动：
+
+```bash
+python3 tools/agent-bridge/install-hooks.py     # 写 ~/.zcode/cli/config.json，会先备份
+./tools/agent-bridge/run-mac.sh                 # 前台跑，日志打在窗口里，Ctrl-C 停
+./tools/agent-bridge/run-mac.sh --act-dry-run   # 只校验前台窗口和令牌，不真的发键
+```
+
+**第一次运行要放行三个系统权限**（缺哪个就只缺哪项功能，其余照常）：
+
+| 权限 | 位置 | 不给的后果 |
+|---|---|---|
+| 本地网络 | 系统设置 → 隐私与安全性 → 本地网络 | 收不到设备的发现广播，只能靠 `agent_url` 直连 |
+| 辅助功能 | 系统设置 → 隐私与安全性 → 辅助功能 | 按键注入 / 语音粘贴失败，日志里写 `macOS 拒绝了按键注入` |
+| 自动化 | 首次注入时弹「允许控制 System Events」 | 同上 |
+
+防火墙（macOS 没有 `netsh`，入站由「网络 → 防火墙」管；命令行等价物要管理员）：
+
+```bash
+sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add /usr/bin/python3
+sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp /usr/bin/python3
+```
+
+登录自启（相当于 Windows 那边的启动文件夹 + `bridge-hidden.vbs`）：
+
+```bash
+./tools/agent-bridge/install-launchd.sh              # 装 LaunchAgent 并立刻启动
+./tools/agent-bridge/install-launchd.sh --uninstall  # 撤掉
+```
+
+日志 `tools/agent-bridge/bridge.log`。注意 launchd 拉起的进程不在「终端」的授权
+伞下，本地网络权限可能不弹窗而是被静默拒绝——设备找不到桥接时，先用
+`run-mac.sh` 在终端里跑一遍确认功能正常，再决定要不要自启。
+
+Windows 专有的 `start-bridge.bat` / `bridge-daemon.bat` / `bridge-hidden.vbs` /
+`hardware-hub.vbs` 在 macOS 上不用管，留着给原来那台机器。
+
 ### 让桥接常驻（重要）
 
 **从 ZCode 会话里启动的桥接会随 ZCode 一起被杀**——我在会话里用 `nohup`/后台方式

@@ -10,14 +10,17 @@ Two transports, one state machine:
     polling request, so no address has to be configured on this side.
 
 Only the standard library is used, so the script runs on a bare Python
-install (the packaged Python 3.14 that ships with the dev box is fine).
+install (Windows' packaged Python 3.14 and macOS' system python3 are both
+fine). The status pipeline is pure stdlib and identical everywhere; the
+key-injection / clipboard bits are the only platform-specific part, so they
+are split into a Windows layer (Win32 + PowerShell UIA) and a macOS layer
+(lsappinfo + osascript + pbcopy).
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
-import ctypes
 import hmac
 import io
 import json
@@ -32,9 +35,17 @@ import urllib.error
 import urllib.request
 import uuid
 import wave
-from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
+
+# ctypes.wintypes 只有 Windows 有：在 macOS 上 import 它会让桥接连状态页都起不来
+# （ImportError 直接退出，设备只能看到"连不上桥接"）。所以平台判定放在最前面，
+# Windows 专属实现按需加载。
+IS_WIN = os.name == "nt"
+IS_MAC = sys.platform == "darwin"
+if IS_WIN:
+    import ctypes
+    from ctypes import wintypes
 
 # ── state model ──────────────────────────────────────────────────────────
 # waiting > tool > thinking > done > idle: when several ZCode sessions are
@@ -73,6 +84,13 @@ ANNOUNCE_IDLE_SEC = 10.0   # 设备多久没来轮询就再喊一次
 ANNOUNCE_POLL_SEC = 5.0    # 多久检查一次"设备还在不在"
 DEVICE_FRESH_SEC = 45.0    # 设备多近来过才算"连着"
 
+# ZCode 设置页「连接硬件」跑在 file:// 源上，只有 /status、/health 这两个
+# 不含用量内容的接口放行跨源读取。
+CORS_LOCAL = {
+    "Access-Control-Allow-Origin": "*",
+    "Cache-Control": "no-store",
+}
+
 # ── 动作接口（设备 -> PC 注入按键）──────────────────────────────────────
 # /agent 是局域网明文、无鉴权的只读接口；/act 会让 PC 真的动起来，安全模型
 # 必须变：token 必填、只接受白名单动作、默认还要求前台窗口属于 ZCode。
@@ -90,7 +108,9 @@ ACT_KEYS = {
     "ralt":  (VK_RMENU, 0x38, KEYEVENTF_EXTENDEDKEY),
 }
 ACT_NAMES = tuple(ACT_KEYS)
-DEFAULT_ACT_APPS = ("zcode.exe",)
+# 前台应用名：Windows 是 exe 文件名，macOS 是应用显示名（/Applications/ZCode.app
+# 在前台时 lsappinfo 给出的是 "ZCode"）。
+DEFAULT_ACT_APPS = ("zcode.exe",) if IS_WIN else ("zcode",)
 # 设备把 token 拼进 URL 查询串，所以字符集收窄到不用转义的范围
 ACT_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{8,64}")
 KEYEVENTF_KEYUP = 0x0002
@@ -164,36 +184,166 @@ def load_volc_key(cli_value: str | None) -> str:
         return ""
 
 
-class _KEYBDINPUT(ctypes.Structure):
-    _fields_ = [("wVk", wintypes.WORD),
-                ("wScan", wintypes.WORD),
-                ("dwFlags", wintypes.DWORD),
-                ("time", wintypes.DWORD),
-                # ULONG_PTR：64 位下必须是指针大小，否则结构体布局对不上
-                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong))]
+if IS_WIN:
+
+    class _KEYBDINPUT(ctypes.Structure):
+        _fields_ = [("wVk", wintypes.WORD),
+                    ("wScan", wintypes.WORD),
+                    ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD),
+                    # ULONG_PTR：64 位下必须是指针大小，否则结构体布局对不上
+                    ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong))]
+
+    class _MOUSEINPUT(ctypes.Structure):
+        # INPUT 的 union 要按"最大的成员"算大小；只放 KEYBDINPUT 会让 sizeof(INPUT)
+        # 变成 32，而 Windows x64 期望 40，SendInput 会报参数错误、一次也发不出去。
+        _fields_ = [("dx", wintypes.LONG),
+                    ("dy", wintypes.LONG),
+                    ("mouseData", wintypes.DWORD),
+                    ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD),
+                    ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong))]
+
+    class _INPUT(ctypes.Structure):
+        class _Union(ctypes.Union):
+            _fields_ = [("ki", _KEYBDINPUT), ("mi", _MOUSEINPUT)]
+
+        _anonymous_ = ("u",)
+        _fields_ = [("type", wintypes.DWORD), ("u", _Union)]
 
 
-class _MOUSEINPUT(ctypes.Structure):
-    # INPUT 的 union 要按"最大的成员"算大小；只放 KEYBDINPUT 会让 sizeof(INPUT)
-    # 变成 32，而 Windows x64 期望 40，SendInput 会报参数错误、一次也发不出去。
-    _fields_ = [("dx", wintypes.LONG),
-                ("dy", wintypes.LONG),
-                ("mouseData", wintypes.DWORD),
-                ("dwFlags", wintypes.DWORD),
-                ("time", wintypes.DWORD),
-                ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong))]
+# ── macOS 平台层 ─────────────────────────────────────────────────────────
+# Windows 用 Win32 + PowerShell UIA 做的事，macOS 上换成系统自带的
+# lsappinfo / osascript / pbcopy：仍然零第三方依赖（刷机包只承诺客户装 Python 3），
+# 代价是按键注入要用户在「隐私与安全性 → 辅助功能」里放行一次。
+MAC_KEYCODES = {
+    VK_RETURN: 36,     # kVK_Return
+    VK_ESCAPE: 53,     # kVK_Escape
+    VK_RMENU: 61,      # kVK_RightOption
+    VK_BACK: 51,       # kVK_Delete —— Mac 上这个键才叫 Backspace
+}
+_MAC_HINTED = False
 
 
-class _INPUT(ctypes.Structure):
-    class _Union(ctypes.Union):
-        _fields_ = [("ki", _KEYBDINPUT), ("mi", _MOUSEINPUT)]
+def _mac_hint(msg: str) -> None:
+    """同一条系统权限提示只打一次，免得每次按键都刷屏。"""
+    global _MAC_HINTED
+    if _MAC_HINTED:
+        return
+    _MAC_HINTED = True
+    print(f"  !! {msg}", flush=True)
 
-    _anonymous_ = ("u",)
-    _fields_ = [("type", wintypes.DWORD), ("u", _Union)]
+
+def _osascript(script: str, timeout: float = 6.0) -> tuple[int, str, str]:
+    """跑一段 AppleScript，返回 (退出码, stdout, stderr)；跑不起来时退出码 -1。"""
+    try:
+        r = subprocess.run(["osascript", "-e", script],
+                           capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return -1, "", str(e)
+    return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
+
+
+def mac_foreground_app() -> tuple[int, str, str]:
+    """(ASN, 应用显示名小写, 前台窗口标题)。
+
+    lsappinfo 查前台进程不需要任何权限；窗口标题要 AppleScript 问 System
+    Events，拿不到就留空（标题只用于日志和 /act 的报错信息，不参与判断）。
+    """
+    asn = ""
+    try:
+        r = subprocess.run(["lsappinfo", "front"], capture_output=True,
+                           text=True, timeout=3)
+        asn = (r.stdout or "").strip()
+        # 形如 ASN:0x0-0xd00d: —— 后半段十六进制就是稳定的进程标识
+        ident = int(asn.rsplit("-", 1)[-1].rstrip(":"), 16)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return 0, "", ""
+
+    name = ""
+    try:
+        out = subprocess.run(["lsappinfo", "info", "-only", "name", asn],
+                             capture_output=True, text=True, timeout=3).stdout or ""
+        # 首行形如：  "ZCode" ASN:0x0-0xd00d: (in front)
+        m = re.match(r'\s*"([^"]+)"', out)
+        if m:
+            name = m.group(1)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+    _, title, _ = _osascript(
+        'tell application "System Events" to get name of front window of '
+        '(first application process whose frontmost is true)', timeout=3.0)
+    return ident, name.lower(), title
+
+
+def mac_send_key(vk: int) -> bool:
+    """系统级按键注入。System Events 的 key code 只有"按一下"，没有按住 N 毫秒
+    的接口——右 Option 在 Mac 的输入法里也都是点按唤起，所以 hold_ms 不需要。"""
+    code = MAC_KEYCODES.get(vk)
+    if code is None:
+        return False
+    rc, _, err = _osascript(
+        f'tell application "System Events" to key code {code}')
+    if rc != 0:
+        _mac_hint("macOS 拒绝了按键注入。系统设置 → 隐私与安全性 → 辅助功能，勾上"
+                  "运行桥接的程序（终端 / iTerm）；首次还会弹「允许控制 System "
+                  f"Events」，必须点允许。osascript: {err[:120]}")
+        return False
+    return True
+
+
+def mac_send_backspaces(count: int) -> bool:
+    """回删 count 个字符。批量放进一段 AppleScript：每次起 osascript 进程要
+    100ms 上下，逐字调用时删 200 个字要半分钟。"""
+    rc, _, err = _osascript(
+        'tell application "System Events"\n'
+        f'  repeat {count} times\n'
+        '    key code 51\n'
+        '  end repeat\n'
+        'end tell', timeout=15.0)
+    if rc != 0:
+        _mac_hint(f"macOS 拒绝了回删按键（辅助功能权限）。osascript: {err[:120]}")
+        return False
+    return True
+
+
+def mac_clipboard_get() -> str | None:
+    try:
+        r = subprocess.run(["pbpaste"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def mac_clipboard_set(text: str) -> bool:
+    try:
+        r = subprocess.run(["pbcopy"], input=text, text=True,
+                           encoding="utf-8", timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
+def app_allowed(exe: str, allow: list[str]) -> bool:
+    """前台应用是否在白名单里。Windows 比 exe 名（可省 .exe），macOS 比应用
+    显示名（可省 .app）——同一份 --act-app 配置在两边都能写 zcode。"""
+    if not exe:
+        return False
+    for a in allow:
+        a = a.lower()
+        if exe == a or exe + ".exe" == a or exe + ".app" == a:
+            return True
+    return False
 
 
 def foreground_app() -> tuple[int, str, str]:
-    """(hwnd, exe 文件名小写, 窗口标题)。取不到 exe 时留空。"""
+    """(窗口标识, 应用名小写, 窗口标题)。取不到应用名时留空。"""
+    if IS_MAC:
+        return mac_foreground_app()
+    if not IS_WIN:
+        return 0, "", ""
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     user32.GetForegroundWindow.restype = ctypes.c_void_p
@@ -223,7 +373,12 @@ def send_key(vk: int, scan: int = 0, extra: int = 0, hold_ms: int = 0) -> bool:
 
     hold_ms > 0 时在按下和抬起之间等一会儿：真人按键通常有 50-150ms 的持续时间，
     有些输入法的低级键盘钩子会过滤掉“同一批 SendInput 里按下又抬起”的瞬时事件。
+    macOS 上走 System Events，hold_ms 不适用（见 mac_send_key）。
     """
+    if IS_MAC:
+        return mac_send_key(vk)
+    if not IS_WIN:
+        return False
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(_INPUT), ctypes.c_int)
     user32.SendInput.restype = wintypes.UINT
@@ -280,7 +435,17 @@ if ($best.Current.HasKeyboardFocus) { 'OK' } else { 'NO_FOCUS'; exit 4 }
 
 
 def focus_foreground_edit(hwnd: int) -> str:
-    """把前台窗口里的输入框聚焦，返回 OK / NO_EDIT / NO_FOCUS / ...。"""
+    """把前台窗口里的输入框聚焦，返回 OK / NO_EDIT / NO_FOCUS / ...。
+
+    macOS 没有 UIA 那种"确认 HasKeyboardFocus 为真"的接口：ZCode 的输入框是
+    Web 内容，只能逐层翻 AX 树找，版本一改就失效。这里不折腾——返回 OK，
+    按"用户先点一下输入框"的既有用法走（按错也只是按在空白处，不会误点授权框，
+    因为 Esc/回车都是窗口级按键）。
+    """
+    if IS_MAC:
+        return "OK"
+    if not IS_WIN:
+        return "UNSUPPORTED"
     script = _FOCUS_PS.replace("__HWND__", str(int(hwnd)))
     try:
         r = subprocess.run(
@@ -332,7 +497,9 @@ def _clipboard_api():
 
 
 def clipboard_get_text() -> str | None:
-    if os.name != "nt":
+    if IS_MAC:
+        return mac_clipboard_get()
+    if not IS_WIN:
         return None
     user32, kernel32 = _clipboard_api()
     for _ in range(5):
@@ -357,7 +524,9 @@ def clipboard_get_text() -> str | None:
 
 
 def clipboard_set_text(text: str) -> bool:
-    if os.name != "nt":
+    if IS_MAC:
+        return mac_clipboard_set(text)
+    if not IS_WIN:
         return False
     user32, kernel32 = _clipboard_api()
     for _ in range(5):
@@ -388,7 +557,16 @@ def clipboard_set_text(text: str) -> bool:
 
 
 def send_ctrl_v() -> bool:
-    """向前台窗口发 Ctrl+V；按下/抬起之间留一点时间，避开输入法钩子。"""
+    """向前台窗口发粘贴（Windows: Ctrl+V，macOS: Cmd+V）；按下/抬起之间留一点
+    时间，避开输入法钩子。"""
+    if IS_MAC:
+        rc, _, err = _osascript(
+            'tell application "System Events" to keystroke "v" using command down')
+        if rc != 0:
+            _mac_hint(f"macOS 拒绝了粘贴按键（辅助功能权限）。osascript: {err[:120]}")
+        return rc == 0
+    if not IS_WIN:
+        return False
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(_INPUT), ctypes.c_int)
     user32.SendInput.restype = wintypes.UINT
@@ -545,7 +723,12 @@ def send_backspaces(count: int) -> bool:
 
     逐次注入而不是拼成一批：目标程序每收到一个字符都会更新光标/行高，
     留 8ms 让它处理完再发下一个，长文本时比一次性塞进去更稳。
+    macOS 走批量 AppleScript（一次进程调用），见 mac_send_backspaces。
     """
+    if IS_MAC:
+        return mac_send_backspaces(count)
+    if not IS_WIN:
+        return False
     for _ in range(count):
         if not send_key(VK_BACK):
             return False
@@ -555,16 +738,13 @@ def send_backspaces(count: int) -> bool:
 
 def paste_text(text: str, args: argparse.Namespace) -> tuple[bool, str, str, int]:
     """把文字粘贴到当前前台窗口。返回 (ok, exe, 说明, hwnd)。"""
-    if os.name != "nt":
-        return False, "", "paste is Windows-only", 0
+    if not (IS_WIN or IS_MAC):
+        return False, "", f"paste is unsupported on {sys.platform}", 0
     hwnd, exe, title = foreground_app()
     if not hwnd:
         return False, exe, "no foreground window", 0
     if args.asr_app:
-        allow = [a.lower() for a in args.asr_app]
-        ok = any(exe == a or (not a.endswith(".exe") and exe == a + ".exe")
-                 for a in allow)
-        if not ok:
+        if not app_allowed(exe, args.asr_app):
             return False, exe, f"foreground {exe or '?'} not in --asr-app", int(hwnd)
 
     prev = clipboard_get_text() if args.restore_clipboard else None
@@ -601,6 +781,7 @@ def remember_device(path, devices: list[str], ip: str) -> list[str]:
 class Bridge:
     def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
+        self.started_at = time.time()
         self.lock = threading.Lock()
         self.sessions: dict[str, dict] = {}
         self.seq = 0
@@ -632,17 +813,14 @@ class Bridge:
         name = (q.get("name") or [""])[0]
         if name not in ACT_NAMES:
             return 400, {"ok": False, "error": "unknown action"}
-        if os.name != "nt":
-            return 501, {"ok": False, "error": "key injection is Windows-only"}
+        if not (IS_WIN or IS_MAC):
+            return 501, {"ok": False, "error": "key injection is unsupported here"}
 
         with self.act_lock:
             hwnd, exe, title = foreground_app()
             if not hwnd:
                 return 409, {"ok": False, "error": "no foreground window"}
-            allow = [a.lower() for a in self.args.act_app]
-            ok = any(exe == a or (not a.endswith(".exe") and exe == a + ".exe")
-                     for a in allow)
-            if not ok:
+            if not app_allowed(exe, self.args.act_app):
                 print(f"  act rejected: foreground={exe or '?'} title={title[:40]!r}",
                       flush=True)
                 return 409, {"ok": False, "error": "foreground not allowed",
@@ -759,8 +937,8 @@ class Bridge:
         if not hmac.compare_digest(tok.encode("utf-8", "replace"),
                                    self.args.act_token.encode("utf-8")):
             return 403, {"ok": False, "error": "bad token"}
-        if os.name != "nt":
-            return 501, {"ok": False, "error": "key injection is Windows-only"}
+        if os.name != "nt" and not IS_MAC:
+            return 501, {"ok": False, "error": "key injection is unsupported here"}
 
         with self.act_lock:
             lp = self.last_paste
@@ -912,6 +1090,33 @@ class Bridge:
         with self.lock:
             return self._status_locked(time.time())
 
+    def public_status(self) -> dict:
+        """Renderer-facing summary for ZCode's 连接硬件 page.
+
+        That page runs on a file:// origin, so this endpoint has to be
+        CORS-open. Keep it to liveness, ports and the device address -- the
+        usage/agent payload from /agent stays off the cross-origin surface.
+        """
+        now = time.time()
+        with self.lock:
+            ip = self.device_ip
+            seen = self.device_seen
+            state = self._status_locked(now)["state"]
+        return {
+            "ok": True,
+            "bridge": {
+                "uptime": round(now - self.started_at, 1),
+                "http_port": self.args.http_port,
+                "hook_port": self.args.hook_port,
+            },
+            "device": {
+                "ip": ip,
+                "last_seen": round(now - seen, 1) if seen else None,
+                "online": bool(seen and now - seen < DEVICE_FRESH_SEC),
+            },
+            "agent": {"state": state},
+        }
+
     # ── egress ──
     def push(self, status: dict) -> None:
         """Fire-and-forget the new state to the device, if we know where it is."""
@@ -1026,18 +1231,27 @@ class Server(ThreadingHTTPServer):
     # 默认的 allow_reuse_address=1 会让两个实例绑同一个端口都成功，于是出现
     # "HTTP 有响应、事件却收不到"的半死状态（UDP 那边只能绑一个）。端口被占
     # 就直接失败，让人一眼看出是重复启动了。
-    allow_reuse_address = False
+    #
+    # macOS/BSD 的语义正好相反，要按平台分开：
+    #   * Windows：SO_REUSEADDR 允许两个 listener 并存 —— 必须关掉，否则上面
+    #     那个半死状态又回来了；
+    #   * macOS/BSD：SO_REUSEADDR 只放过 TIME_WAIT 的残留，第二个 listener 依旧
+    #     绑不上；关掉它则 Ctrl-C 重启后 15 秒内绑不了 8787（TIME_WAIT 未清）。
+    allow_reuse_address = not IS_WIN
 
 
 def make_handler(bridge: Bridge):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
-        def _send(self, body: bytes, ctype: str, code: int = 200) -> None:
+        def _send(self, body: bytes, ctype: str, code: int = 200,
+                  headers: dict[str, str] | None = None) -> None:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Connection", "close")
+            for key, value in (headers or {}).items():
+                self.send_header(key, value)
             self.end_headers()
             self.wfile.write(body)
 
@@ -1050,7 +1264,12 @@ def make_handler(bridge: Bridge):
                 status = bridge.status()
                 self._send(json.dumps(status).encode(), "application/json")
             elif path == "/health":
-                self._send(b"ok", "text/plain")
+                self._send(b"ok", "text/plain", headers=CORS_LOCAL)
+            elif path == "/status":
+                # 给设置页「连接硬件」用：file:// 源，必须放行 CORS。只回
+                # 存活/端口/设备地址，不含用量内容。
+                self._send(json.dumps(bridge.public_status(), ensure_ascii=False).encode(),
+                           "application/json", headers=CORS_LOCAL)
             elif path == "/act":
                 code, payload = bridge.act(self.path)
                 self._send(json.dumps(payload, ensure_ascii=False).encode(),
@@ -1130,9 +1349,9 @@ def main() -> int:
                     help="enable the write endpoint /act with this token; it must "
                          "match act_token in the device's config.json. Defaults to "
                          f"the {ACT_TOKEN_FILE} file next to this script")
-    ap.add_argument("--act-app", action="append", default=None, metavar="EXE",
-                    help="foreground executable allowed to receive injected keys "
-                         "(repeatable). Default: zcode.exe")
+    ap.add_argument("--act-app", action="append", default=None, metavar="APP",
+                    help="foreground app allowed to receive injected keys "
+                         f"(repeatable). Default: {DEFAULT_ACT_APPS[0]}")
     ap.add_argument("--act-dry-run", action="store_true",
                     help="authenticate and check the foreground window, but do not "
                          "send any key (safe way to test the setup)")
@@ -1183,7 +1402,9 @@ def main() -> int:
         args.udp_port = 0
 
     bridge = Bridge(args)
-    if args.act_token:
+    if args.act_token and IS_WIN:
+        # PowerShell + .NET UIA 冷启动要 2.6-2.9 秒，先预热；macOS 那边 osascript
+        # 每次都现起进程，没有可预热的持久状态。
         threading.Thread(target=warm_uia, daemon=True).start()
 
     # 命令行指定的设备地址并进记忆：这是"设备存着别的网络的桥接地址、自己永远
@@ -1207,9 +1428,10 @@ def main() -> int:
     try:
         udp.bind(("127.0.0.1", args.hook_port))
     except OSError as e:
+        hint = ("netstat -ano | findstr" if IS_WIN else "lsof -nP -iUDP:")
         print(f"cannot bind udp 127.0.0.1:{args.hook_port} -- {e}\n"
               f"another bridge is probably running (its port can be seen with "
-              f"netstat -ano | findstr {args.hook_port})", file=sys.stderr)
+              f"{hint}{args.hook_port})", file=sys.stderr)
         return 1
     threading.Thread(target=bridge.udp_listener, args=(udp,), daemon=True).start()
 
@@ -1262,12 +1484,21 @@ def main() -> int:
         print(f"  asr           volcengine {asr_mode} {args.volc_resource_id} "
               f"({asr_lang})"
               f"{' (dry run)' if args.asr_dry_run else ''}")
-    print(f"  if the device cannot reach it, allow the ports once (admin cmd):")
-    print(f"    netsh advfirewall firewall add rule name=\"ZCode agent bridge\" "
-          f"dir=in action=allow protocol=TCP localport={args.http_port} profile=private")
-    if not args.no_discovery:
-        print(f"    netsh advfirewall firewall add rule name=\"ZCode agent discovery\" "
-              f"dir=in action=allow protocol=UDP localport={args.discovery_port} profile=private")
+    if IS_WIN:
+        print(f"  if the device cannot reach it, allow the ports once (admin cmd):")
+        print(f"    netsh advfirewall firewall add rule name=\"ZCode agent bridge\" "
+              f"dir=in action=allow protocol=TCP localport={args.http_port} profile=private")
+        if not args.no_discovery:
+            print(f"    netsh advfirewall firewall add rule name=\"ZCode agent discovery\" "
+                  f"dir=in action=allow protocol=UDP localport={args.discovery_port} profile=private")
+    else:
+        # macOS 没有 netsh：入站由「网络 → 防火墙」管，局域网收发还额外受
+        # 「隐私与安全性 → 本地网络」约束（不点允许的话连 UDP 广播都收不到）。
+        print(f"  if the device cannot reach it (macOS):")
+        print(f"    系统设置 → 网络 → 防火墙 → 选项：允许 python3 接受传入连接")
+        print(f"    系统设置 → 隐私与安全性 → 本地网络：允许 python3（或启动桥接的终端）")
+        if args.act_token:
+            print(f"    系统设置 → 隐私与安全性 → 辅助功能：同上（按键注入要用）")
     print()
 
     try:

@@ -1,4 +1,5 @@
 #include "usage_display.h"
+#include "agent_face.h"
 #include "hw/display.h"
 #include <Arduino.h>
 #include <cstdio>
@@ -162,13 +163,17 @@ static void drawStatusBar(const char* ip) {
 }
 
 // 页码圆点，当前页高亮。单页不画。
-static void drawPageDots(int page, int count) {
+static void drawPageDotsAt(int page, int count, int y) {
   if (count <= 1) return;
-  const int pitch = 7, r = 2, y = 208;
+  const int pitch = 7, r = 2;
   int width = (count - 1) * pitch + (2 * r + 1);
   int x0 = (HW_W - width) / 2 + r;
-  for (int i = 0; i < count; i++)
+  for (int i = 0; i < count; ++i)
     spr.fillCircle(x0 + i * pitch, y, r, i == page ? COL_TEXT : COL_DOT_OFF);
+}
+
+static void drawPageDots(int page, int count) {
+  drawPageDotsAt(page, count, 208);
 }
 
 // 页头：品牌点 + 服务商名 + 右上时间 + 副标题
@@ -545,6 +550,52 @@ void usageDisplayDrawAgent(const AgentStatus& data, const char* ip, int page, in
     drawHeader("Agent", COL_AGENT, "状态", COL_TEXT2);
     drawStatusBody(title, tcol, sub, data.lastDetail, ip, page, pageCount, hint);
     return;
+  }
+
+  // 有效且已知的状态优先显示表情。解压/分配失败时清掉残留，继续走下面的
+  // 原三卡片布局，保证任何异常都有可读的文字回退。
+  if (agentFaceCanRender(data.state)) {
+    if (agentFaceDraw(spr, 12, 40, data.state, millis())) {
+      char faceSub[64], faceSubFitted[64], faceAge[16], faceLabel[16];
+      formatAgeShort(faceAge, sizeof(faceAge), data.ageSec);
+      const char* stateLabel = agentStateLabel(data.state, faceLabel, sizeof(faceLabel));
+      snprintf(faceSub, sizeof(faceSub), "%s · %s", stateLabel, faceAge);
+      if (data.activeSessions > 1) {
+        size_t used = strlen(faceSub);
+        snprintf(faceSub + used, sizeof(faceSub) - used, " · %u 个会话", data.activeSessions);
+      }
+      fitText(faceSubFitted, sizeof(faceSubFitted), faceSub, 174);
+      drawHeaderStatus("Agent", COL_AGENT, faceSubFitted, reason, data.fetchedAt);
+      drawPageDotsAt(page, pageCount, 15);
+
+      const bool showWifi = ip && ip[0];
+      if (showWifi) drawWifiIcon(UI_M, 207);
+      spr.setFont(u8g2_font_wqy12_t_gb2312b);
+      spr.setTextColor(agentStateColor(data.state));
+      const int stateX = UI_M + (showWifi ? 20 : 0);
+      spr.setCursor(stateX, 213);
+      spr.print(stateLabel);
+
+      const char* detail = data.project;
+      if ((strcmp(data.state, "tool") == 0 || strcmp(data.state, "waiting") == 0) &&
+          data.action[0]) {
+        detail = data.action;
+      } else if (strcmp(data.state, "tool") == 0 && data.tool[0]) {
+        detail = data.tool;
+      }
+      const int stateWidth = textWidth(stateLabel, 12, 1);
+      const int maxDetailW = UI_M + UI_CW - (stateX + stateWidth + 8);
+      if (maxDetailW > 12) {
+        char detailBuf[80];
+        fitText(detailBuf, sizeof(detailBuf), detail[0] ? detail : "--", maxDetailW);
+        const int detailWidth = textWidth(detailBuf, 12, 1);
+        spr.setTextColor(COL_TEXT2);
+        spr.setCursor(UI_M + UI_CW - detailWidth, 213);
+        spr.print(detailBuf);
+      }
+      return;
+    }
+    spr.fillScreen(COL_BG);
   }
 
   char sub[48], age[16];

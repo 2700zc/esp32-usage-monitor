@@ -130,6 +130,9 @@ pio run -e esp32-usage-monitor -t upload --upload-port COM5
 pio run -e esp32-usage-monitor -t uploadfs --upload-port COM5
 ```
 
+> 🍎 macOS 上的串口名形如 `/dev/cu.usbmodem1101`（`tools/flash.py` 会自动按 VID
+> 303A 找，不用手写）。
+>
 > ⚠️ **不要把 `-t upload` 和 `-t uploadfs` 写在同一条命令里。** 实测（PlatformIO Core 6.1.19）
 > 两个目标同时指定时文件系统上传会顶掉固件上传，日志里只有 `Uploading ...littlefs.bin`
 > 而没有 `firmware.bin`，**固件实际没刷进去且不报错**。请分两条命令依次执行，并确认日志里
@@ -283,6 +286,11 @@ ZCode agent bridge up
 
 首次连不上就把那两条 `netsh` 命令用**管理员** cmd 跑一遍（设备是主动连过来的那一方，
 入站被拦是最常见的原因）。
+
+> 🍎 **macOS**：没有 `netsh`，也不需要装任何驱动。装 hook / 启动 / 权限（本地网络、
+> 辅助功能、防火墙）见 [`tools/agent-bridge/README.md`](tools/agent-bridge/README.md)
+> 的「macOS」一节；最快的路径是 `python3 tools/agent-bridge/install-hooks.py` +
+> `tools/agent-bridge/run-mac.sh`，串口名是 `/dev/cu.usbmodem*`。
 
 > ⚠️ **桥接必须在 ZCode 的进程树之外启动**。从 ZCode 会话里拉起来的进程会随 ZCode
 > 重启一起被杀，设备就显示"连不上桥接"（这个坑我们踩过）。

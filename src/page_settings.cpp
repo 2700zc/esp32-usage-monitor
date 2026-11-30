@@ -22,16 +22,17 @@ static const uint16_t C_WARN  = 0xFD20;
 static const int UI_M  = 4;
 static const int UI_CW = 176;
 
-// 六个页面开关 + 一行「WiFi 配置」+ 一行「完成」。7 行把行高/间距压到
-// 19/20：最后一行 159..178，「完成」182..205，提示行 219，224 高的画布放得下。
-static const int ROW_Y0    = 39;
-static const int ROW_H     = 19;
-static const int ROW_PITCH = 20;
-static const int ROW_COUNT = 7;
-static const int TOGGLE_COUNT = 6;   // 前 6 行是页面开关，最后一行是 WiFi 入口
-static const int DONE_SEL  = 7;
-static const int DONE_Y    = 182;
-static const int DONE_H    = 23;
+// 七个页面开关 + 一行「WiFi 配置」+ 一行「完成」。8 行要塞进 224 高的画布，
+// 行高/间距压到 18/19、列表从 26 起；副标题挪到页头同一行（只留「N/7 页」）。
+// 最后一行 159..176，「完成」180..201，提示行 218。
+static const int ROW_Y0    = 26;
+static const int ROW_H     = 18;
+static const int ROW_PITCH = 19;
+static const int ROW_COUNT = 8;
+static const int TOGGLE_COUNT = 7;   // 前 7 行是页面开关，最后一行是 WiFi 入口
+static const int DONE_SEL  = 8;
+static const int DONE_Y    = 180;
+static const int DONE_H    = 22;
 
 static const char* PAGES_NVS_NS = "pages";
 
@@ -51,6 +52,7 @@ static const RowDef ROWS[ROW_COUNT] = {
   { "DeepSeek",     0x4C7F, PG_DS,    ROW_TOGGLE },  // #4C8DFF
   { "按键页",       0xFFE0, PG_SEND,  ROW_TOGGLE },  // 实验性：IO18 短按回车 / 长按 Esc
   { "水波页",       0x37FF, PG_WATER, ROW_TOGGLE },  // 实验性：加速度计驱动的水箱
+  { "屏保页",       0xFD20, PG_SAVER, ROW_TOGGLE },  // 电视测试卡 + 中央时钟
   { "WiFi 配置",    0x4C7F, 0,        ROW_WIFI   },  // 进入 WiFi 配置界面
 };
 
@@ -60,7 +62,7 @@ static bool rowConfigured(int i, const AppConfig& c) {
     case 1:  return cfgOcReady(c);
     case 2:  return cfgCcReady(c);
     case 3:  return cfgDsReady(c);
-    default: return true;          // 按键页 / WiFi 配置不依赖服务商凭据
+    default: return true;          // 按键 / 水波 / 屏保 / WiFi 不依赖服务商凭据
   }
 }
 
@@ -103,13 +105,11 @@ void pageSettingsDraw(const PageSettings& s, const AppConfig& cfg) {
   for (int i = 0; i < ROW_COUNT; i++)
     if (ROWS[i].kind == ROW_TOGGLE && (s.mask & ROWS[i].bit)) onCount++;
 
-  spr.setFont(u8g2_font_wqy12_t_gb2312b);
-  spr.setTextColor(C_TEXT2);
-  spr.setCursor(UI_M, 36);
-  spr.print("页面开关 · WiFi 配置");
   char cnt[16];
   snprintf(cnt, sizeof(cnt), "%d/%d 页", onCount, TOGGLE_COUNT);
-  spr.setCursor(UI_M + UI_CW - 36, 36);
+  spr.setFont(u8g2_font_wqy12_t_gb2312b);
+  spr.setTextColor(C_TEXT2);
+  spr.setCursor(UI_M + UI_CW - 40, 20);
   spr.print(cnt);
 
   for (int i = 0; i < ROW_COUNT; i++) {
@@ -124,25 +124,25 @@ void pageSettingsDraw(const PageSettings& s, const AppConfig& cfg) {
     spr.fillCircle(UI_M + 10, y + ROW_H / 2, 3, ROWS[i].accent);
     spr.setFont(u8g2_font_wqy12_t_gb2312b);
     spr.setTextColor(!toggle || on ? C_TEXT : C_TEXT2);
-    spr.setCursor(UI_M + 18, y + 15);
+    spr.setCursor(UI_M + 18, y + 14);
     spr.print(ROWS[i].label);
 
     // 没凭据的页即使打开也不会出现，先把原因写在行里，省得以为是开关坏了
     if (!rowConfigured(i, cfg)) {
       spr.setTextColor(C_WARN);
-      spr.setCursor(UI_M + UI_CW - 68, y + 15);
+      spr.setCursor(UI_M + UI_CW - 68, y + 14);
       spr.print("未配置");
     } else if (ROWS[i].bit == PG_SEND || ROWS[i].bit == PG_WATER) {
       spr.setTextColor(C_WARN);
-      spr.setCursor(UI_M + UI_CW - 56, y + 15);
+      spr.setCursor(UI_M + UI_CW - 56, y + 14);
       spr.print("实验");
     }
     if (toggle) {
-      drawSwitch(UI_M + UI_CW - 30, y + 4, on, ROWS[i].accent);
+      drawSwitch(UI_M + UI_CW - 30, y + 3, on, ROWS[i].accent);
     } else {
       // WiFi 行不是开关：右侧写「进入」，BOOT 打开配置界面
       spr.setTextColor(C_TEXT2);
-      spr.setCursor(UI_M + UI_CW - 30, y + 15);
+      spr.setCursor(UI_M + UI_CW - 30, y + 14);
       spr.print("进入");
     }
   }
@@ -151,15 +151,15 @@ void pageSettingsDraw(const PageSettings& s, const AppConfig& cfg) {
   spr.fillRoundRect(UI_M, DONE_Y, UI_CW, DONE_H, 6, dsel ? C_ACC : C_CARD);
   spr.setFont(u8g2_font_wqy12_t_gb2312b);
   spr.setTextColor(dsel ? 0x0000 : C_TEXT);
-  spr.setCursor(UI_M + 14, DONE_Y + 17);
+  spr.setCursor(UI_M + 14, DONE_Y + 16);
   spr.print("完成");
   spr.setTextColor(dsel ? 0x0000 : C_TEXT2);
-  spr.setCursor(UI_M + 58, DONE_Y + 17);
+  spr.setCursor(UI_M + 58, DONE_Y + 16);
   spr.print("保存并返回");
 
   spr.setFont(u8g2_font_wqy12_t_gb2312b);
   spr.setTextColor(C_TEXT2);
-  spr.setCursor(UI_M, 219);
+  spr.setCursor(UI_M, 218);
   spr.print("PWR/IO18 选择  BOOT 确认");
 }
 
