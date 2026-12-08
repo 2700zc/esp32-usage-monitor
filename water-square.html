@@ -139,6 +139,12 @@
   let time = 0;
   let scale = 1;
 
+  // ---------------------------------------------------------------- 小船
+  const BOAT_HALF = 27;          // 船身半长
+  const BOAT_DRAFT = 4;          // 吃水：船体压进水面的深度
+  const boat = { x: CX - 90, y: CY, vx: 0, tilt: 0 };
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+
   // ---------------------------------------------------------------- 几何
   const LOCAL = [[-HALF, -HALF], [HALF, -HALF], [HALF, HALF], [-HALF, HALF]];
   const poly = [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }];
@@ -241,6 +247,49 @@
 
   function computeSurface() {
     for (let i = lo; i <= hi; i++) surf[i] = level + eta[i] + swellAt(xOf(i));
+  }
+
+  // 小船所在位置的水面（列间线性插值，船才不会一格一格地跳）
+  function surfaceAt(x) {
+    const f = clamp(x / DX, lo, hi);
+    const i = Math.min(hi - 1, Math.floor(f));
+    return surf[i] + (surf[i + 1] - surf[i]) * (f - i);
+  }
+
+  function updateBoat(dt) {
+    const w = BOAT_HALF + 10;
+    const slope = (surfaceAt(boat.x + w) - surfaceAt(boat.x - w)) / (2 * w);
+    const here = surfaceAt(boat.x);
+
+    // 随波逐流：波峰把船往前推、波谷往回带，再顺着波面缓缓滑；
+    // 方块转动搅动水体，船也被带着走。另加一点慢慢变向的微风。
+    let ax = (here - level) * 0.28 - slope * 24;
+    ax += -omega * (here - CY) * 0.05;
+    ax += 9 * Math.sin(time * 0.45) + 4 * Math.sin(time * 0.13 + 1.3);
+
+    boat.vx = clamp((boat.vx + ax * dt) * Math.exp(-0.75 * dt), -46, 46);
+    boat.x += boat.vx * dt;
+
+    // 软壁：靠近玻璃壁面时被水推回来，而不是硬邦邦地弹开
+    const l = xOf(lo) + BOAT_HALF + 8;
+    const r = xOf(hi) - BOAT_HALF - 8;
+    if (boat.x < l) boat.vx += (l - boat.x) * 3.2 * dt;
+    else if (boat.x > r) boat.vx -= (boat.x - r) * 3.2 * dt;
+    if (boat.x < xOf(lo) + BOAT_HALF || boat.x > xOf(hi) - BOAT_HALF) {
+      boat.x = clamp(boat.x, xOf(lo) + BOAT_HALF, xOf(hi) - BOAT_HALF);
+      boat.vx *= -0.5;
+    }
+
+    // 转到水面太浅的地方（方块立起来时）就把船捞回中间
+    const i = Math.round(boat.x / DX);
+    if (i < lo || i > hi || !valid[i] || surf[i] + 14 > spanBot[i]) {
+      boat.x = (xOf(lo) + xOf(hi)) * 0.5;
+      boat.vx = 0;
+    }
+
+    const target = clamp(Math.atan(slope), -0.5, 0.5);
+    boat.tilt += (target - boat.tilt) * (1 - Math.exp(-8 * dt));
+    boat.y = surfaceAt(boat.x) - BOAT_DRAFT;
   }
 
   // ---------------------------------------------------------------- 水波
@@ -386,6 +435,7 @@
     updateSpans();
     simulateWaves(dt);
     computeSurface();
+    updateBoat(dt);
     updateBubbles(dt);
   }
 
@@ -490,6 +540,129 @@
     ctx.restore();
   }
 
+  // 水下那一份倒影和水纹（画在水体裁剪里，只露出水面以下的部分）
+  function drawBoatReflection() {
+    const y = surfaceAt(boat.x);
+    ctx.save();
+    ctx.translate(boat.x, y + 9);
+    ctx.rotate(boat.tilt * 0.3);
+    ctx.scale(1, -0.45);
+    ctx.fillStyle = 'rgba(180,230,255,0.16)';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 23, 15, 0, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(225,248,255,0.20)';
+    ctx.lineWidth = 1;
+    for (let k = 0; k < 3; k++) {
+      const dy = 5 + k * 4;
+      const hw = 21 - k * 5;
+      ctx.beginPath();
+      ctx.moveTo(boat.x - hw, y + dy);
+      ctx.quadraticCurveTo(boat.x, y + dy + 2, boat.x + hw, y + dy);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 白色小船：船身、桅杆、两面帆，船底压进水面一点
+  function drawBoat() {
+    ctx.save();
+    ctx.translate(boat.x, boat.y);
+    ctx.rotate(boat.tilt);
+
+    // 船底暗影
+    ctx.fillStyle = 'rgba(3,26,60,0.26)';
+    ctx.beginPath();
+    ctx.ellipse(1, 10, 28, 4, 0, 0, TAU);
+    ctx.fill();
+
+    // 船身
+    const hull = ctx.createLinearGradient(0, -4, 0, 12);
+    hull.addColorStop(0, 'rgba(255,255,255,0.98)');
+    hull.addColorStop(1, 'rgba(186,222,255,0.88)');
+    ctx.fillStyle = hull;
+    ctx.beginPath();
+    ctx.moveTo(-BOAT_HALF, -3);
+    ctx.quadraticCurveTo(-19, 10, 0, 11);
+    ctx.quadraticCurveTo(19, 10, BOAT_HALF, -3);
+    ctx.lineTo(17, -3);
+    ctx.quadraticCurveTo(0, 3, -17, -3);
+    ctx.closePath();
+    ctx.fill();
+
+    // 甲板线
+    ctx.strokeStyle = 'rgba(118,176,226,0.62)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(-17, -3);
+    ctx.quadraticCurveTo(0, 3, 17, -3);
+    ctx.stroke();
+
+    // 桅杆
+    ctx.strokeStyle = 'rgba(255,255,255,0.94)';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(1, -3);
+    ctx.lineTo(1, -40);
+    ctx.stroke();
+
+    // 主帆
+    const sail = ctx.createLinearGradient(2, -38, 26, -8);
+    sail.addColorStop(0, 'rgba(255,255,255,0.98)');
+    sail.addColorStop(1, 'rgba(214,238,255,0.84)');
+    ctx.fillStyle = sail;
+    ctx.beginPath();
+    ctx.moveTo(4, -37);
+    ctx.lineTo(4, -7);
+    ctx.quadraticCurveTo(16, -12, 26, -10);
+    ctx.closePath();
+    ctx.fill();
+
+    // 前帆
+    ctx.fillStyle = 'rgba(246,252,255,0.94)';
+    ctx.beginPath();
+    ctx.moveTo(-2, -33);
+    ctx.lineTo(-2, -7);
+    ctx.lineTo(-17, -9);
+    ctx.closePath();
+    ctx.fill();
+
+    // 帆边的一点冷色阴影，免得整艘船一片死白
+    ctx.strokeStyle = 'rgba(140,190,230,0.32)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(4, -36);
+    ctx.lineTo(4, -9);
+    ctx.moveTo(-2, -32);
+    ctx.lineTo(-2, -9);
+    ctx.stroke();
+
+    // 船身与水面的接触线
+    ctx.strokeStyle = 'rgba(235,252,255,0.85)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-BOAT_HALF - 3, BOAT_DRAFT);
+    ctx.quadraticCurveTo(0, BOAT_DRAFT + 3, BOAT_HALF + 3, BOAT_DRAFT);
+    ctx.stroke();
+
+    // 尾迹：跟着行进方向留在身后
+    const dir = boat.vx >= 0 ? -1 : 1;
+    ctx.strokeStyle = 'rgba(220,246,255,0.30)';
+    ctx.lineWidth = 1.2;
+    for (let k = 0; k < 3; k++) {
+      const x = dir * (BOAT_HALF + 5 + k * 7);
+      ctx.beginPath();
+      ctx.moveTo(x, 3 + k);
+      ctx.quadraticCurveTo(x + dir * 4, 6 + k, x + dir * 8, 4 + k);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   function render() {
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.clearRect(0, 0, DESIGN, DESIGN);
@@ -542,11 +715,12 @@
     ctx.fillStyle = wg;
     ctx.fill(water);
 
-    // ---- 水体内部：光斑 + 气泡
+    // ---- 水体内部：光斑 + 气泡 + 小船倒影
     ctx.save();
     ctx.clip(water);
     drawCaustics();
     drawBubbles();
+    drawBoatReflection();
     ctx.restore();
 
     // ---- 水面
@@ -576,6 +750,9 @@
     ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.restore();
+
+    // ---- 小船（画在水面辉光之上，保持轮廓清晰）
+    drawBoat();
 
     // ---- 玻璃质感（随方块一起转）
     ctx.save();
@@ -671,6 +848,10 @@
     updateSpans();
     level = solveLevel();
     computeSurface();
+    boat.x = CX - 90;
+    boat.vx = 0;
+    boat.tilt = 0;
+    boat.y = surfaceAt(boat.x) - BOAT_DRAFT;
     for (const b of bubbles) respawn(b);
   }
 

@@ -58,6 +58,17 @@ float s_level = 0.0f, s_levelV = 0.0f;
 float s_acc = 0.0f;                   // 定步长累加器
 float s_time = 0.0f;
 
+// 小船：位置在画布坐标，贴着水面漂，船身跟着波面坡度倾斜
+struct Boat {
+  float x = CXf - 90.0f;
+  float y = CYf;
+  float vx = 0.0f;
+  float tilt = 0.0f;
+};
+Boat s_boat;
+bool s_boatValid = false;
+void stepBoat(float dt);   // stepSim 末尾推进小船，定义在后文
+
 uint32_t s_lastMs = 0, s_lastPushMs = 0, s_lastImuMs = 0;
 
 // ── 颜色 ──
@@ -213,6 +224,67 @@ void stepSim(float dt) {
     const float k = MAX_ETA / mx;
     for (int i = 0; i < SIM; i++) s_eta[i] *= k;
   }
+
+  stepBoat(dt);
+}
+
+// ── 小船：水面采样与漂移 ──
+float waterGy() {
+  return (s_gy >= 0.0f) ? fmaxf(s_gy, 1e-3f) : fminf(s_gy, -1e-3f);
+}
+
+// 与 render() 同一条水面公式，列间插值，船不会随 2px 网格一跳一跳
+float surfaceYAt(float x) {
+  const float X = x - CXf;
+  const float u = (x - TANK_X0) / DX;
+  int c0 = (int)u;
+  if (c0 < 0) c0 = 0;
+  if (c0 > SIM - 1) c0 = SIM - 1;
+  const int c1 = (c0 + 1 < SIM) ? c0 + 1 : c0;
+  const float f = u - (float)c0;
+  const float eta = s_eta[c0] + (s_eta[c1] - s_eta[c0]) * f;
+  return CYf + (s_level - s_gx * X) / waterGy() + eta;
+}
+
+void stepBoat(float dt) {
+  const float gy = waterGy();
+  const float w = 40.0f;               // 大船取更宽的坡度窗
+  float slope = (surfaceYAt(s_boat.x + w) - surfaceYAt(s_boat.x - w)) / (2.0f * w);
+  slope = fmaxf(-4.0f, fminf(4.0f, slope));
+  const float here = surfaceYAt(s_boat.x);
+  const float plane = CYf + (s_level - s_gx * (s_boat.x - CXf)) / gy;
+  const float eta = here - plane;   // 局部浪高：波峰推一把，波谷带回来
+
+  // 水面被甩出箱体（机器近乎竖直或极端倾斜）或船顶/船底顶到箱壁时先收起来
+  const bool okTop = (s_gy > 0.0f) ? (here - 58.0f >= TOP) : (here - 14.0f >= TOP);
+  const bool okBot = (s_gy > 0.0f) ? (here + 14.0f <= BOT) : (here + 58.0f <= BOT);
+  if (!(here > -1e6f && here < 1e6f) || !okTop || !okBot) {
+    s_boat.x = CXf;
+    s_boat.vx = 0.0f;
+    s_boat.tilt = 0.0f;
+    s_boatValid = false;
+    return;
+  }
+  s_boatValid = true;
+
+  // 箱体本身不转，原型里靠角速度搅动的那一项在这里没有对应量，故意不加；
+  // 只跟着局部浪高、波面坡度和一阵慢慢变向的风走。
+  float ax = eta * 0.20f - slope * 12.0f;
+  ax += 5.0f * sinf(s_time * 0.3f) + 3.0f * sinf(s_time * 0.11f + 1.3f);
+
+  s_boat.vx = fmaxf(-22.0f, fminf(22.0f, (s_boat.vx + ax * dt) * expf(-0.65f * dt)));
+  s_boat.x += s_boat.vx * dt;
+
+  // 软壁：靠岸时被水推回来，不出水箱
+  const float left = TANK_X0 + 70.0f;
+  const float right = TANK_X0 + TANK - 70.0f;
+  if (s_boat.x < left) s_boat.vx += (left - s_boat.x) * 2.4f * dt;
+  else if (s_boat.x > right) s_boat.vx -= (s_boat.x - right) * 2.4f * dt;
+  s_boat.x = fmaxf(left, fminf(right, s_boat.x));
+
+  const float target = fmaxf(-0.14f, fminf(0.14f, atanf(slope)));
+  s_boat.tilt += (target - s_boat.tilt) * (1.0f - expf(-6.0f * dt));
+  s_boat.y = surfaceYAt(s_boat.x) + ((s_gy > 0.0f) ? -2.0f : 2.0f);   // 船底压进水里 2px
 }
 
 // ── 绘制 ──
@@ -270,6 +342,175 @@ void buildLut() {
 inline void putPixelRaw(int x, int y, uint16_t c) {
   if (x < 0 || x >= W || y < 0 || y >= W) return;
   hwDisplayFrame()[y * W + x] = c;
+}
+
+// 船的像素不许越过水箱内区（putPixelRaw 只钳整屏）
+inline void boatPixel(int x, int y, uint16_t c) {
+  if (x < TANK_X0 + 1 || x > TANK_X0 + TANK - 2 || y < TOP || y > BOT) return;
+  putPixelRaw(x, y, c);
+}
+
+// ── 小船绘制：本地坐标先旋转再写帧缓冲 ──
+void boatPoint(float lx, float ly, int& ox, int& oy) {
+  // 倒置握持（s_gy<0，水在水面线上方）时把船整体上下镜像，
+  // 角度也跟着取反，船底始终朝向水所在的一侧。
+  const float my = (s_gy > 0.0f) ? 1.0f : -1.0f;
+  const float a = s_boat.tilt * my;
+  const float c = cosf(a), s = sinf(a);
+  const float yy = ly * my;
+  ox = (int)lroundf(s_boat.x + lx * c - yy * s);
+  oy = (int)lroundf(s_boat.y + lx * s + yy * c);
+}
+
+bool inPoly(int px, int py, const int* xs, const int* ys, int n) {
+  bool inside = false;
+  for (int i = 0, j = n - 1; i < n; j = i++) {
+    if (((ys[i] > py) != (ys[j] > py)) &&
+        (px < (xs[j] - xs[i]) * (py - ys[i]) / (ys[j] - ys[i]) + xs[i])) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+void boatPoly(const float* lx, const float* ly, int n, uint16_t col) {
+  int xs[12], ys[12];   // 船体最多用 8 个点
+  int x0 = W, x1 = -1, y0 = W, y1 = -1;
+  for (int i = 0; i < n; i++) {
+    boatPoint(lx[i], ly[i], xs[i], ys[i]);
+    if (xs[i] < x0) x0 = xs[i];
+    if (xs[i] > x1) x1 = xs[i];
+    if (ys[i] < y0) y0 = ys[i];
+    if (ys[i] > y1) y1 = ys[i];
+  }
+  if (x0 < TANK_X0 + 1) x0 = TANK_X0 + 1;
+  if (x1 > TANK_X0 + TANK - 2) x1 = TANK_X0 + TANK - 2;
+  if (y0 < TOP) y0 = TOP;
+  if (y1 > BOT) y1 = BOT;
+  for (int y = y0; y <= y1; y++) {
+    for (int x = x0; x <= x1; x++) {
+      if (inPoly(x, y, xs, ys, n)) boatPixel(x, y, col);
+    }
+  }
+}
+
+void boatLine(float ax, float ay, float bx, float by, uint16_t col) {
+  int x0, y0, x1, y1;
+  boatPoint(ax, ay, x0, y0);
+  boatPoint(bx, by, x1, y1);
+  const int dx = abs(x1 - x0), dy = -abs(y1 - y0);
+  const int sx = (x0 < x1) ? 1 : -1, sy = (y0 < y1) ? 1 : -1;
+  int err = dx + dy;
+  for (;;) {
+    boatPixel(x0, y0, col);
+    if (x0 == x1 && y0 == y1) break;
+    const int e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+}
+
+// 小船倒影：压扁的深色剪影贴在水面下，另加几道被船扰动的水纹
+void drawBoatReflection() {
+  if (s_gy <= 0.0f) return;    // 倒置握持时不做倒影（水在上方，镜像船身已处理）
+  const int yc = (int)lroundf(surfaceYAt(s_boat.x));
+  const uint16_t col = rgb565(64, 132, 188);
+  for (int dy = 6; dy <= 20; dy++) {
+    const float t = (float)(dy - 6) / 14.0f;
+    const int half = (int)(48.0f * (1.0f - 0.45f * t));
+    const int y = yc + dy;
+    for (int x = (int)s_boat.x - half; x <= (int)s_boat.x + half; x += 2) {
+      if (y > surfaceYAt(x) + 2.0f) boatPixel(x, y, col);
+    }
+  }
+}
+
+void fillBoatRect(float x0, float y0, float x1, float y1, uint16_t c) {
+  const float lx[] = { x0, x1, x1, x0 };
+  const float ly[] = { y0, y0, y1, y1 };
+  boatPoly(lx, ly, 4, c);
+}
+
+// 四烟囱邮轮：白色上层建筑 + 深海军蓝船体 + 金色水线
+void drawBoat() {
+  drawBoatReflection();
+
+  const uint16_t white  = 0xFFFF;
+  const uint16_t cream  = rgb565(238, 226, 196);
+  const uint16_t gold   = rgb565(226, 190, 96);
+  const uint16_t navy   = rgb565(10, 30, 58);
+  const uint16_t deck   = rgb565(112, 166, 208);
+  const uint16_t win    = rgb565(34, 68, 100);
+  const uint16_t orange = rgb565(214, 132, 72);
+
+  // 船体上层（水线以上）
+  {
+    const float lx[] = { -56, 50, 50, -54 };
+    const float ly[] = {  -8, -8,  0,   0 };
+    boatPoly(lx, ly, 4, white);
+  }
+  // 水线以下：深海军蓝
+  {
+    const float lx[] = { -54, 50, 50, 46, 38, -42, -49 };
+    const float ly[] = {   0,  0,  3,  9, 13,  11,   6 };
+    boatPoly(lx, ly, 7, navy);
+  }
+  // 金色水线
+  {
+    const float lx[] = { -55, 50, 50, -55 };
+    const float ly[] = {  -1, -1,  2,   2 };
+    boatPoly(lx, ly, 4, gold);
+  }
+  boatLine(-54, -8, 48, -8, deck);
+
+  // 下层甲板室 + 舷窗
+  fillBoatRect(-40, -24, 40, -8, white);
+  for (int x = -36; x <= 34; x += 6) {
+    if (x > -14 && x < 14) continue;
+    fillBoatRect((float)x, -16, (float)x + 2, -14, win);
+  }
+  // 上层甲板室
+  fillBoatRect(-30, -33, 32, -24, white);
+  for (int x = -26; x <= 28; x += 6) fillBoatRect((float)x, -29, (float)x + 2, -27, win);
+  // 驾驶台
+  fillBoatRect(-34, -39, -16, -33, white);
+  fillBoatRect(-33, -37, -17, -35, win);
+
+  // 四根烟囱：奶白筒身 + 黑顶
+  for (int k = 0; k < 4; k++) {
+    const float fx = -24.0f + k * 18.0f;
+    {
+      const float lx[] = { fx - 4, fx + 4, fx + 7, fx - 1 };
+      const float ly[] = { -36, -36, -54, -54 };
+      boatPoly(lx, ly, 4, cream);
+    }
+    {
+      const float lx[] = { fx - 2.2f, fx + 5.8f, fx + 7, fx - 1 };
+      const float ly[] = { -47, -47, -54, -54 };
+      boatPoly(lx, ly, 4, rgb565(24, 28, 34));
+    }
+  }
+
+  // 前后桅杆
+  boatLine(-46, -8, -46, -44, white);
+  boatLine(-50, -40, -42, -40, white);
+  boatLine(42, -8, 42, -38, white);
+  boatLine(38, -34, 46, -34, white);
+
+  // 救生艇
+  for (int k = 0; k < 5; k++) {
+    const float x = -28.0f + k * 11.0f;
+    fillBoatRect(x, -22, x + 5, -20, orange);
+  }
+
+  // 船头浪花
+  boatLine(-54, 2, -44, 4, rgb565(232, 250, 255));
+
+  // 尾迹：跟着行进方向留在船后
+  const int dir = (s_boat.vx >= 0.0f) ? -1 : 1;
+  for (int k = 0; k < 2; k++) {
+    boatLine(dir * (56 + k * 7), 2.0f + k, dir * (66 + k * 7), 2.0f + k, deck);
+  }
 }
 
 // ── 屏上读数：角度大字 + 重力方向小表盘 ──
@@ -356,8 +597,9 @@ void drawHud() {
 }
 
 void render() {
-  // gy 可能接近 0（机器横过来，水面接近竖直）：限一下幅，靠钳位把列判成满/空
-  const float gy = (s_gy >= 0.0f) ? fmaxf(s_gy, 1e-3f) : fminf(s_gy, -1e-3f);
+  // gy 可能接近 0（机器横过来，水面接近竖直）：限一下幅，靠钳位把列判成满/空。
+  // 与 surfaceYAt() 共用同一个钳位，船和水面才不会算在两个坐标系里。
+  const float gy = waterGy();
   const bool below = (gy > 0.0f);
 
   for (int col = 0; col < TANK; col++) {
@@ -396,6 +638,7 @@ void render() {
     paintRun(x, b + 1, BOT, false);
   }
 
+  if (s_boatValid) drawBoat();   // 小船压在水面上，读数仍画在最上层
   drawHud();      // 角度读数和小表盘画在最上层
 }
 
@@ -423,6 +666,12 @@ void waterPageEnter(uint32_t nowMs) {
   // 几何水位先算准，再把弹簧压到目标上，免得进页面先"掉"一下
   s_level = solveLevel();
   s_levelV = 0.0f;
+
+  s_boat.x = CXf - 90.0f;
+  s_boat.vx = 0.0f;
+  s_boat.tilt = 0.0f;
+  s_boat.y = surfaceYAt(s_boat.x) - 2.0f;
+  s_boatValid = false;   // 等第一次 stepBoat 算出水面再显示
 
   // 进页面给水面几下扰动，一进去就在荡
   for (int k = 0; k < 3; k++) s_vel[2 + (rand() % (SIM - 4))] += (float)((rand() % 200) - 100);
