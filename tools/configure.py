@@ -400,6 +400,26 @@ def collect_interactive(old: dict | None) -> dict:
     return cfg
 
 
+def mask_value(value: str) -> str:
+    if not value:
+        return ""
+    if len(value) <= 8:
+        return "*" * len(value)
+    return value[:4] + "*" * (len(value) - 6) + value[-2:]
+
+
+def print_config(cfg: dict) -> None:
+    """脱敏打印，避免用户截图求助时泄漏完整 token。"""
+    say("生成配置（已脱敏）：")
+    for key, _, _, _ in FIELDS:
+        value = cfg.get(key, "")
+        if key in ("oc_workspace_id", "oc_cookie") and cfg.get("oc_api_key"):
+            say(f"  {key:17s} 跳过（已用 oc_api_key）")
+        else:
+            say(f"  {key:17s} {mask_value(value) if value else '留空'}")
+    say(f"  {'act_token':17s} {mask_value(cfg.get('act_token', '')) if cfg.get('act_token') else '留空'}")
+
+
 def summarize(cfg: dict) -> None:
     say()
     say("将要写入：")
@@ -459,8 +479,7 @@ def main() -> int:
         summarize(cfg)
 
     text = build_json(cfg)
-    say("生成配置：")
-    say(text)
+    print_config(cfg)
 
     img_bytes = make_image(text)
     verify_image(img_bytes, text)
