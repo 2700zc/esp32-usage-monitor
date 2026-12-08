@@ -63,10 +63,10 @@ python3 configure.py
 ```bash
 python tools/configure.py                    # 交互输入（Windows 双击 configure.bat）
 python tools/configure.py --dry-run          # 只生成镜像并自检，不连设备
-python tools/configure.py --keep-existing    # 以设备现有凭据为默认值，回车保留
 python tools/configure.py --from-file my.json  # 用现成 JSON 写入
 ```
 
+- 交互模式会先读回设备现有配置：换 key 时只填要改的那项，其他直接回车保留。
 - 每次写入前会把旧分区读回，备份到 `configure-backup/littlefs-<时间戳>.bin`。
 - 字段超长会被拒绝（设备端会静默截断，导致“看似配好、请求必 401”）。
 - 全部留空会拒绝写入；至少填一项，对应页面才会出现。

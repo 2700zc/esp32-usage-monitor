@@ -470,7 +470,7 @@ def main() -> int:
     ap.add_argument("--baud", default="460800", help="波特率，默认 460800")
     ap.add_argument("--from-file", help="用现成 config.json 生成镜像并写入")
     ap.add_argument("--keep-existing", action="store_true",
-                    help="先把设备现有凭据读出来作为默认值（用于换 key）")
+                    help="兼容参数：交互模式现在默认就会读取设备现有配置")
     ap.add_argument("--dry-run", action="store_true", help="只生成镜像并自检，不连设备")
     ap.add_argument("--yes", "-y", action="store_true", help="不再询问确认")
     ap.add_argument("--no-install", action="store_true", help="缺少依赖时不自动安装")
@@ -484,9 +484,10 @@ def main() -> int:
     backed_up = False
     old: dict | None = None
 
-    # --keep-existing：先读一次旧分区（只读），用作交互默认值
-    if args.keep_existing and not args.dry_run:
-        say("先读取设备现有配置作为默认值（会先备份）...")
+    # 交互模式默认先读回旧配置：换 key 时，没重填的服务不会被清空。
+    # （--dry-run 不连设备；--from-file 本身就是完整配置，不需要默认值。）
+    if not args.dry_run and not args.from_file:
+        say("先读取设备现有配置（用于保留其他服务的凭据；首次使用会自动跳过）...")
         base, major = esptool_cmd()
         port = pick_port(args.port, args.yes)
         preflight(base, major, port)
@@ -494,9 +495,9 @@ def main() -> int:
         backed_up = True
         old = read_device_config(data)
         if old is None:
-            say("（现有分区无法解析，默认值留空；备份文件仍保留）")
+            say("（没有可解析的旧配置，按首次配置继续）")
         else:
-            say("已读取现有配置，回车沿用旧值。")
+            say("发现现有配置：直接回车沿用旧值，填新值则覆盖。")
 
     if args.from_file:
         if args.keep_existing:
