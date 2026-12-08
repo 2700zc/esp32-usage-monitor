@@ -416,10 +416,13 @@ static void agentNetTask(void*) {
         int len = s_agentUdp.read(buf, sizeof(buf) - 1);
         if (len > 0) {
           buf[len] = 0;
+          const bool hadBridgeError = s_netAgent.valid && s_netAgent.lastError != agErrOk;
           bool ok = agApply(s_netAgent, buf, true);
           dirty = true;
           if (ok) {
             s_agentFailStreak = 0;
+            // 只有之前确实报过错才立刻重查；网络正常时不额外增加一次轮询。
+            if (hadBridgeError) s_lastAgentPoll = 0;
             // 打的是卡片上真正显示的内容（第三张卡片：执行中显示动作，其余显示
             // 项目名），所以在终端里也能"看屏"，不用凑到板子跟前。
             if (s_netAgent.tool[0]) Serial.printf("agent: push %s %s", s_netAgent.state, s_netAgent.tool);
