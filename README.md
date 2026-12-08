@@ -92,9 +92,9 @@ PlatformIO + Arduino 框架，配置放在板子的文件系统里，凭据不�
 到 [Releases](https://github.com/2700zc/esp32-usage-monitor/releases/latest) 下载
 `esp32-usage-monitor-flash.zip`（约 1.3MB），解压后：
 
-1. 双击 `flash.bat` 刷固件；
+1. 双击 `flash.bat` 刷固件（**已用社区网页烧录的跳过这一步**）；
 2. 设备配好 WiFi 后，双击 `configure.bat` 填入用量凭据（每一项都可以回车跳过，
-   以后换 key 再跑一次即可，WiFi 不受影响）。
+   以后换 key 再跑一次即可，其他凭据和 WiFi 都不受影响）。
 
 只需要 **Python 3**；脚本会自动安装 esptool（约 7MB）和 littlefs-python（约 1MB），
 不需要 PlatformIO，也不需要编译工具链。详细说明和故障排查见

@@ -137,10 +137,13 @@ def customer_readme(version: str) -> str:
 不要刷到 1.8 寸、1.75 寸或 ESP32-C6 的版本上；刷错通常只是黑屏，重刷正确固件即可。
 
 步骤：
+（如果固件是用社区「网页烧录」装好的，跳过第 2 步，从第 3 步开始；
+  第 1 步的 Python 仍然需要，因为 configure.bat 要用。）
+
 1. 安装 Python 3（已装可跳过）：
    https://www.python.org/downloads/windows/
    安装时勾选 "Add python.exe to PATH"。
-2. 用 USB-C 数据线连接板子，双击 flash.bat。
+2. （已网页烧录可跳过）用 USB-C 数据线连接板子，双击 flash.bat。
    第一次会自动下载 esptool（约 7MB），之后不再需要。
 3. 看到 "刷入完成" 后，板子会自动重启并进入 WiFi 配置界面：
    PWR / IO18 选择，BOOT 确认。
@@ -148,6 +151,7 @@ def customer_readme(version: str) -> str:
    按提示粘贴 DeepSeek token / OpenCode API key / CommandCode cookie，
    每一项都可以直接回车跳过。脚本把配置写入设备的文件系统分区，
    写完设备自动重启。第一次运行会自动安装 littlefs-python（约 1MB）。
+   以后换 key 再跑一次即可，其他服务的凭据和 WiFi 都不会丢。
 
 macOS / Linux：在解压目录执行 python3 flash.py 和 python3 configure.py。
 

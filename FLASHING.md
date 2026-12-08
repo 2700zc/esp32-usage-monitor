@@ -5,6 +5,9 @@
 
 ## 最终用户：四步
 
+> 如果固件已经用微雪社区项目页的「网页烧录」装好，**跳过第 2 步**（刷固件），
+> 从第 3 步 WiFi 配网开始；第 1 步的 Python 仍然需要，因为 `configure.bat` 要用。
+
 1. 从 [Releases](https://github.com/2700zc/esp32-usage-monitor/releases/latest)
    下载 `esp32-usage-monitor-flash.zip`（约 1.3MB）
 2. 解压，双击 `flash.bat`，等“刷入完成”
