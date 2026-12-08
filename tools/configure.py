@@ -113,9 +113,13 @@ def check_agent_url(value: str) -> str:
         raise Die("agent_url 必须是 http://<局域网地址>:8787/agent 形式；"
                   "设备只支持 http（不支持 https），不需要就留空。")
     host, port, path = m.group(1), m.group(2), m.group(3) or ""
+    if port is None:
+        # 设备端按 URL 默认端口处理（80）。桥接默认 8787，漏端口几乎必然是笔误。
+        raise Die("agent_url 少了端口：请写 http://<局域网地址>:8787/agent；"
+                  "不需要就留空（设备会自动发现）。")
     if len(host.encode("utf-8")) > 47:
         raise Die("agent_url 的主机名/地址太长（最多 47 字节）。")
-    if port is not None and not 1 <= int(port) <= 65535:
+    if not 1 <= int(port) <= 65535:
         raise Die("agent_url 的端口必须在 1–65535 之间。")
     if len(path.encode("utf-8")) > 39:
         raise Die("agent_url 的路径太长（最多 39 字节），一般填 /agent 即可。")
