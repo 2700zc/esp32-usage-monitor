@@ -1,5 +1,24 @@
 # 更新日志
 
+## 2026-12-08
+
+### 预编译包新增 configure：免 PlatformIO 填用量凭据
+
+- 新增 `tools/configure.py` + `configure.bat`：交互输入 DeepSeek token /
+  OpenCode API key / CommandCode cookie（均可跳过），在电脑上生成只含
+  `/config.json` 的 LittleFS 镜像，用 esptool 写到 `0x610000`。只依赖 Python 3，
+  首次运行自动安装 esptool 与 littlefs-python。
+- 不碰 `0x0`–`0x10000` 固件区和 NVS：换 key 不需要重刷固件、不需要重新配网。
+  每次写入前把旧分区读回备份到 `configure-backup/`。
+- 字段长度按设备端缓冲区上限校验（如 `ds_token` ≤255、`oc_cookie` ≤2047、
+  `act_token` 匹配 `[A-Za-z0-9_-]{8,63}`）；超长即拒，避免设备静默截断造成
+  “看似配好、请求必 401”。
+- 支持 `--dry-run`（不连设备）、`--from-file`、`--keep-existing`（以现有凭据
+  为默认值）。
+- 发布 zip 增加这两个文件；`README.txt`、`FLASHING.md`、README 的配置与排查
+  章节同步改为「flash.bat 刷固件 → configure.bat 填凭据」两步。
+- `make-release.py` 的 esptool 版本探测兼容 `esptool.py v4.x` 的输出格式。
+
 ## 2026-11-16
 
 ### 桥接移植到 macOS

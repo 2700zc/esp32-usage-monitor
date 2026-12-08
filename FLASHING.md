@@ -3,20 +3,25 @@
 适用硬件：**Waveshare ESP32-S3-Touch-AMOLED-2.16**（ESP32-S3R8 / 16MB Flash /
 8MB OPI PSRAM）。同系列的 1.8 寸、1.75 寸和 ESP32-C6 版本不能刷这个包。
 
-## 最终用户：三步
+## 最终用户：四步
 
 1. 从 [Releases](https://github.com/2700zc/esp32-usage-monitor/releases/latest)
-   下载 `esp32-usage-monitor-flash.zip`（约 1.1MB）
-2. 解压，双击 `flash.bat`
-3. 看到“刷入完成”后，设备自动重启并进入 WiFi 配置界面
+   下载 `esp32-usage-monitor-flash.zip`（约 1.3MB）
+2. 解压，双击 `flash.bat`，等“刷入完成”
+3. 设备重启进入 WiFi 配置界面（PWR / IO18 选择，BOOT 确认）后，双击
+   `configure.bat` 填入用量凭据：按提示粘贴 DeepSeek token / OpenCode API key /
+   CommandCode cookie，每一项都可以直接回车跳过
+4. 设备自动重启，填过凭据的用量页出现
 
-需要 **Python 3**。脚本第一次运行会自动 `pip install esptool`（约 7MB），之后不再
-下载。不需要 PlatformIO、VS Code、ESP-IDF，也不需要装串口驱动（Windows 10/11 自带）。
+需要 **Python 3**。脚本第一次运行会自动 `pip install esptool`（约 7MB）和
+`littlefs-python`（约 1MB），之后不再下载。不需要 PlatformIO、VS Code、ESP-IDF，
+也不需要装串口驱动（Windows 10/11 自带）。
 
 macOS / Linux：
 
 ```bash
 python3 flash.py --file full.bin
+python3 configure.py
 ```
 
 > 为什么不是浏览器一键刷：这块板子是原生 USB CDC，WebSerial 在复位后会重新枚举，
@@ -40,13 +45,32 @@ python3 flash.py --file full.bin
 | `0x0` | bootloader |
 | `0x8000` | 分区表 |
 | `0x10000` | 应用（约 1.6MB） |
+| `0x610000` | 文件系统（只含 `/config.json`，由 `configure` 写入） |
 
-**不包含 littlefs 文件系统**，也不包含 `data/config.json` 或任何 token。首次开机时
-固件发现文件系统为空会自动格式化，然后进入 WiFi 配置界面。
+刷机包本身**不包含 littlefs 文件系统**，也不包含 `data/config.json` 或任何 token。
+首次开机时固件发现文件系统为空会自动格式化，然后进入 WiFi 配置界面。
 
 整包写入会用 `0xFF` 填满 `0x0`–`0x10000` 的空隙，因此 **WiFi 配网信息会被清掉**，
-需要重新配网；`0x610000` 起的 littlefs 不在写入范围内，已经填过的用量凭据会保留。
+需要重新配网；`0x610000` 起的 littlefs 不在写入范围内。`configure` 只写
+`0x610000`–`0x800000` 这一段，**NVS（WiFi、页面开关）不动，不需要重新配网**。
 要彻底恢复出厂状态（连凭据一起清）用 `--erase`。
+
+## 填入用量凭据（configure）
+
+`configure.py` 在电脑上生成一份只含 `/config.json` 的文件系统镜像，用 esptool 写到
+`0x610000`；不经过任何服务器，也不碰固件区和 WiFi 设置。
+
+```bash
+python tools/configure.py                    # 交互输入（Windows 双击 configure.bat）
+python tools/configure.py --dry-run          # 只生成镜像并自检，不连设备
+python tools/configure.py --keep-existing    # 以设备现有凭据为默认值，回车保留
+python tools/configure.py --from-file my.json  # 用现成 JSON 写入
+```
+
+- 每次写入前会把旧分区读回，备份到 `configure-backup/littlefs-<时间戳>.bin`。
+- 字段超长会被拒绝（设备端会静默截断，导致“看似配好、请求必 401”）。
+- 全部留空会拒绝写入；至少填一项，对应页面才会出现。
+- 换 key 再跑一次即可，WiFi 不需要重新配。
 
 ## 命令行 / 给 AI 用
 
@@ -87,6 +111,8 @@ python tools/flash.py --erase --yes       # 整片擦除后写入（清 WiFi + �
 | 刷完黑屏 | 确认是 2.16 寸版本；1.8/1.75 的固件不通用 |
 | 刷完没有 WiFi 配置界面 | 断电重开；文件系统为空会自动格式化，首次启动多等几秒 |
 | 想保留设置升级 | 脚本默认不整片擦除，只覆盖固件区；WiFi 仍需重配 |
+| configure 找不到串口 | 与刷机排查相同：换数据线、确认上电、BOOT+RESET 进下载模式 |
+| 填了凭据页面仍显示未配置 | 重新运行 configure，确认至少填了一项且长度没超限 |
 
 ## 维护者：生成与发布资产
 
@@ -97,7 +123,8 @@ python tools/make-release.py            # 生成 dist/ 三个文件
 
 `make-release.py` 会合并 `bootloader.bin` + `partitions.bin` + `firmware.bin`，检查
 分区表偏移和应用镜像头，生成 SHA256，并打一个只含 `flash.bat`、`flash.py`、
-`full.bin`、`README.txt` 的客户 zip；脚本会拒绝把 `config.json` 或 littlefs 打进包。
+`configure.bat`、`configure.py`、`full.bin`、`README.txt` 的客户 zip；脚本会拒绝把
+`config.json` 或 littlefs 打进包。
 
 发布时在 GitHub Releases 新建 tag（例如 `v2026.10.21`），上传 `dist/` 下的：
 

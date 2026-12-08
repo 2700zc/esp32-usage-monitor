@@ -144,6 +144,12 @@ def customer_readme(version: str) -> str:
    第一次会自动下载 esptool（约 7MB），之后不再需要。
 3. 看到 "刷入完成" 后，板子会自动重启并进入 WiFi 配置界面：
    PWR / IO18 选择，BOOT 确认。
+4. 双击 configure.bat 填入用量凭据：
+   按提示粘贴 DeepSeek token / OpenCode API key / CommandCode cookie，
+   每一项都可以直接回车跳过。脚本把配置写入设备的文件系统分区，
+   写完设备自动重启。第一次运行会自动安装 littlefs-python（约 1MB）。
+
+macOS / Linux：在解压目录执行 python3 flash.py 和 python3 configure.py。
 
 日常使用：
 - 左右滑动切换页面；PWR（中键）随时刷新用量。
@@ -155,9 +161,11 @@ def customer_readme(version: str) -> str:
 - 短按 BOOT：按键页关闭时（默认）进入 WiFi 配置界面；开启按键页后改为
   发送电脑的右 Alt，WiFi 配置从设置页的「WiFi 配置」行进入。
 
-这个包只包含固件，不包含任何账号凭据。
-用量页（DeepSeek / OpenCode / CommandCode）需要另外填凭据，
-见仓库 README 的"配置详解"。
+这个包只包含固件和配置脚本，不包含任何账号凭据。
+凭据由 configure.bat 从你的电脑直接写入设备（地址 0x610000），
+不经过任何服务器；每次写入前会把旧配置备份到 configure-backup/。
+想换凭据就再运行一次 configure.bat，WiFi 配置不受影响。
+进阶配置（手改 config.json / PlatformIO）见仓库 README 的"配置详解"。
 
 如果双击后找不到串口：换一根支持数据传输的 USB-C 线；
 仍然不行就按住 BOOT，点一下 RESET，松开 BOOT，再运行一次。
@@ -170,8 +178,13 @@ def make_zip(image: Path, version: str) -> Path:
     files = {
         "flash.bat": ROOT / "tools" / "flash.bat",
         "flash.py": ROOT / "tools" / "flash.py",
+        "configure.bat": ROOT / "tools" / "configure.bat",
+        "configure.py": ROOT / "tools" / "configure.py",
         "full.bin": image,
     }
+    missing = [str(p) for p in files.values() if not p.exists()]
+    if missing:
+        raise Die("发布包缺少文件：\n  " + "\n  ".join(missing))
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for name, src in files.items():
             z.write(src, f"{root}/{name}")

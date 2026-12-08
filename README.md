@@ -90,9 +90,15 @@ PlatformIO + Arduino 框架，配置放在板子的文件系统里，凭据不�
 ### 0. 最省事：直接刷预编译固件（不用编译）
 
 到 [Releases](https://github.com/2700zc/esp32-usage-monitor/releases/latest) 下载
-`esp32-usage-monitor-flash.zip`（约 1.1MB），解压后双击 `flash.bat`。只需要
-**Python 3**；脚本会自动安装 esptool（约 7MB），不需要 PlatformIO，也不需要
-编译工具链。详细说明和故障排查见 [FLASHING.md](FLASHING.md)。
+`esp32-usage-monitor-flash.zip`（约 1.3MB），解压后：
+
+1. 双击 `flash.bat` 刷固件；
+2. 设备配好 WiFi 后，双击 `configure.bat` 填入用量凭据（每一项都可以回车跳过，
+   以后换 key 再跑一次即可，WiFi 不受影响）。
+
+只需要 **Python 3**；脚本会自动安装 esptool（约 7MB）和 littlefs-python（约 1MB），
+不需要 PlatformIO，也不需要编译工具链。详细说明和故障排查见
+[FLASHING.md](FLASHING.md)。
 
 下面的 1–5 步是给要改代码的人看的。
 
@@ -157,6 +163,10 @@ pio run -e esp32-usage-monitor -t uploadfs --upload-port COM5
 > 同步完。等一分钟（自动重试一轮）或按 PWR 立刻重试即可，不用重启。
 
 ## 配置详解
+
+> **用预编译包的用户不用手改本文件**：双击 `configure.bat`（macOS/Linux 运行
+> `python3 configure.py`）按提示粘贴凭据即可，脚本会生成并写入 `0x610000` 的文件系统，
+> 每次写入前自动备份旧配置。
 
 `data/config.json` 是带 `//` 注释的 JSON（板子靠 `-DARDUINOJSON_ENABLE_COMMENTS=1` 才认，
 见 `platformio.ini`——**别去掉那个编译选项**，否则整份配置解析失败、所有页面消失）。
@@ -418,8 +428,8 @@ FreeRTOS 任务**里，UI 循环只做触摸采样和绘制，从不等待网络
 |---|---|
 | 插上后找不到串口 | 数据线只能供电；或需要装 CH343/USB-JTAG 驱动。认 VID:PID `303A` |
 | 烧写完页面还是旧的 | `uploadfs` 和 `upload` 写在了同一条命令里，文件系统顶掉了固件（见上） |
-| 页面显示"未配置服务商" | `data/config.json` 没填 / 没 `uploadfs` / JSON 注释被关掉了 |
-| 某页显示"凭据已失效" | 该服务的 token/cookie 过期，重新复制填上再 `uploadfs` |
+| 页面显示"未配置服务商" | `data/config.json` 没填 / 没 `uploadfs` / JSON 注释被关掉了；预编译包用户重新跑一次 `configure.bat` |
+| 某页显示"凭据已失效" | 该服务的 token/cookie 过期，重新复制填上再 `configure.bat`（或 `uploadfs`） |
 | DeepSeek 页显示"时间未同步" | 刚上电还没同步 NTP，等一分钟或按 PWR 刷新 |
 | 用量不更新 | 看页头副标题：琥珀色的"失败原因 · 数据年龄"就是上一次刷新失败的原因 |
 | 状态页显示"正在查找桥接" | 正常过程：设备在广播找桥接（2→32 秒退避） |
@@ -458,6 +468,9 @@ FreeRTOS 任务**里，UI 循环只做触摸采样和绘制，从不等待网络
 ├── docs/
 │   └── volcengine-asr.md    # 火山引擎录音文件识别接入教程
 ├── tools/
+│   ├── flash.py             # 客户刷机脚本（写 0x0）
+│   ├── configure.py         # 客户填凭据脚本（写 0x610000 的 /config.json）
+│   ├── make-release.py      # 生成 dist/ 发布资产
 │   └── agent-bridge/        # PC 侧：Agent 状态桥接 + /asr 语音识别（详见其中的 README）
 └── platformio.ini           # PlatformIO 配置
 ```

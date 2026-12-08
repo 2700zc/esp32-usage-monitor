@@ -259,7 +259,7 @@ def main() -> int:
     say()
     say("刷入完成，设备会自动重启。")
     say("首次使用：屏幕进入 WiFi 配置界面；PWR/IO18 选择，BOOT 确认。")
-    say("用量页的凭据需要另刷文件系统（见 FLASHING.md 或 README）。")
+    say("用量凭据：运行 configure.py（Windows 双击 configure.bat），见 README。")
     return 0
 
 
