@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -59,6 +60,14 @@ def say(msg: str = "") -> None:
     print(msg, flush=True)
 
 
+def prompt(text: str) -> str:
+    """input 的薄封装：非交互输入（Ctrl-D/EOF）时给干净提示而不是 traceback。"""
+    try:
+        return input(text)
+    except EOFError:
+        raise Die("输入被中断。非交互环境请改用 --from-file。") from None
+
+
 def ask(prompt: str, default: str = "") -> str:
     suffix = f" [{(default[:8] + '…') if len(default) > 8 else default}]" if default else ""
     try:
@@ -86,14 +95,23 @@ def ask_multiline(prompt: str, default: str = "") -> str:
 
 
 def check_len(key: str, value: str, limit: int) -> str:
-    if len(value) > limit:
-        raise Die(f"{key} 太长：{len(value)} 字符，最多 {limit}。请检查是否粘贴了多余内容。")
+    # 设备端 copyTrimmed 按 UTF-8 字节数截断（src/config.h），这里必须同口径，
+    # 否则含中文/全角符号的值会在设备上被静默截断成"看似配好、请求必 401"。
+    n = len(value.encode("utf-8"))
+    if n > limit:
+        raise Die(f"{key} 太长：{n} 字节（UTF-8），最多 {limit}。"
+                  "请检查是否粘贴了多余内容或中文符号。")
     return value
 
 
 def check_agent_url(value: str) -> str:
-    if value and not re.match(r"^https?://", value):
-        raise Die("agent_url 应以 http:// 或 https:// 开头；不需要就留空。")
+    if not value:
+        return value
+    # 设备端只接受 http://（agent_client.cpp 对 https:// 明确返回 false），
+    # 放行 https 会变成"配了却没生效"。
+    if not re.fullmatch(r"http://[^\s/:]+(?::\d+)?(?:/\S*)?", value):
+        raise Die("agent_url 必须是 http://<局域网地址>:8787/agent 形式；"
+                  "设备只支持 http（不支持 https），不需要就留空。")
     return value
 
 
@@ -239,12 +257,10 @@ def load_json_text(raw: str) -> dict:
     return data
 
 
-def ensure_deps(no_install: bool) -> list[str]:
-    missing = []
-    if not _module_ok("esptool"):
-        missing.append("esptool")
-    if not _module_ok("littlefs"):
-        missing.append("littlefs-python")
+def ensure_deps(need_esptool: bool, no_install: bool) -> None:
+    wanted = ["littlefs-python"] + (["esptool"] if need_esptool else [])
+    checks = {"esptool": "esptool", "littlefs-python": "littlefs"}
+    missing = [p for p in wanted if not _module_ok(checks[p])]
     if missing and no_install:
         raise Die("缺少依赖：" + "、".join(missing) +
                   "。请运行：python -m pip install " + " ".join(missing))
@@ -260,9 +276,10 @@ def ensure_deps(no_install: bool) -> list[str]:
             else:
                 raise Die(f"{pkg} 安装失败。请手动运行：python -m pip install {pkg}\n"
                           "网络慢可以加镜像：-i https://pypi.tuna.tsinghua.edu.cn/simple")
-    if not _module_ok("esptool") or not _module_ok("littlefs"):
-        raise Die("依赖安装后仍无法导入，请检查 pip 是否装到了当前 Python。")
-    return ["esptool", "littlefs-python"]
+    still = [p for p in wanted if not _module_ok(checks[p])]
+    if still:
+        raise Die("依赖安装后仍无法导入：" + "、".join(still) +
+                  "。请检查 pip 是否装到了当前 Python。")
 
 
 def _module_ok(name: str) -> bool:
@@ -310,7 +327,7 @@ def pick_port(explicit: str | None, assume_yes: bool) -> str:
             say(f"  {i}) {p.device}  {p.description}")
         if assume_yes or not sys.stdin.isatty():
             raise Die("请用 --port 指定串口。")
-        i = input(f"选择 1-{len(esp)} [1]: ").strip() or "1"
+        i = prompt(f"选择 1-{len(esp)} [1]: ").strip() or "1"
         return esp[int(i) - 1].device
     say("没有找到 Espressif 设备。当前串口：")
     for p in ports or []:
@@ -392,7 +409,7 @@ def collect_interactive(old: dict | None) -> dict:
     else:
         cfg["act_token"] = ""
     if not cfg.get("oc_api_key"):
-        answer = input("act_token：配置实验性按键页令牌？[y/N] ").strip().lower()
+        answer = prompt("act_token：配置实验性按键页令牌？[y/N] ").strip().lower()
         if answer in ("y", "yes"):
             cfg["act_token"] = ask("act_token（[A-Za-z0-9_-]{8,63}）")
             check_len("act_token", cfg["act_token"], ACT_TOKEN_MAX)
@@ -414,7 +431,8 @@ def print_config(cfg: dict) -> None:
     for key, _, _, _ in FIELDS:
         value = cfg.get(key, "")
         if key in ("oc_workspace_id", "oc_cookie") and cfg.get("oc_api_key"):
-            say(f"  {key:17s} 跳过（已用 oc_api_key）")
+            say(f"  {key:17s} "
+                + ("将写入（设备优先 oc_api_key）" if value else "跳过（已用 oc_api_key）"))
         else:
             say(f"  {key:17s} {mask_value(value) if value else '留空'}")
     say(f"  {'act_token':17s} {mask_value(cfg.get('act_token', '')) if cfg.get('act_token') else '留空'}")
@@ -426,7 +444,8 @@ def summarize(cfg: dict) -> None:
     for key, _, _, _ in FIELDS:
         value = cfg.get(key, "")
         if key in ("oc_workspace_id", "oc_cookie") and cfg.get("oc_api_key"):
-            say(f"  {key:17s} 跳过（已用 oc_api_key）")
+            say(f"  {key:17s} "
+                + ("将写入（设备优先 oc_api_key）" if value else "跳过（已用 oc_api_key）"))
         else:
             say(f"  {key:17s} {'已填写' if value else '留空'}")
     say(f"  {'act_token':17s} {'已填写' if cfg.get('act_token') else '留空'}")
@@ -447,7 +466,7 @@ def main() -> int:
     ap.add_argument("--no-install", action="store_true", help="缺少依赖时不自动安装")
     args = ap.parse_args()
 
-    ensure_deps(args.no_install)
+    ensure_deps(not args.dry_run, args.no_install)
 
     base: list[str] | None = None
     major = 0
@@ -470,6 +489,9 @@ def main() -> int:
             say("已读取现有配置，回车沿用旧值。")
 
     if args.from_file:
+        if args.keep_existing:
+            say("提示：--from-file 已指定完整配置，--keep-existing 的默认值不参与"
+                "（仍会先备份旧分区）。")
         cfg = normalize_config(load_json_lenient(Path(args.from_file)))
         summarize(cfg)
     else:
@@ -490,15 +512,18 @@ def main() -> int:
         say("dry-run：未连接设备、未写入。")
         say(f"命令示例：esptool --chip esp32s3 --port <PORT> --baud {args.baud} "
             f"write-flash {hex(SPIFFS_OFFSET)} <生成的镜像>")
-        out = HERE / "configure-dry-run.bin"
-        out.write_bytes(img_bytes)
+        out = Path.cwd() / "configure-dry-run.bin"
+        try:
+            out.write_bytes(img_bytes)
+        except OSError as e:
+            raise Die(f"无法写入 {out}：{e}\n请换一个可写目录运行本脚本。") from e
         say(f"镜像已保存：{out}")
         return 0
 
     if not args.yes and sys.stdin.isatty():
-        if input("写入设备？[y/N] ").strip().lower() not in ("y", "yes"):
+        if prompt("写入设备？[y/N] ").strip().lower() not in ("y", "yes"):
             say("已取消。")
-            return 1
+            return 2
 
     if base is None:
         base, major = esptool_cmd()
@@ -507,7 +532,11 @@ def main() -> int:
     if not backed_up:
         backup_partition(base, major, port)
 
-    tmp = Path(tempfile.mkstemp(prefix="config-", suffix=".bin")[1])
+    # mkstemp 的 fd 必须由调用方关闭：Windows 上未关闭的文件无法删除，
+    # 会让"写入成功"在 finally 清理时变成 PermissionError。
+    fd, tmp_name = tempfile.mkstemp(prefix="config-", suffix=".bin")
+    os.close(fd)
+    tmp = Path(tmp_name)
     try:
         tmp.write_bytes(img_bytes)
         say()
