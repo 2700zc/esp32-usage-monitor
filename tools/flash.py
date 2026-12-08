@@ -73,7 +73,7 @@ def esptool_cmd(no_install: bool) -> tuple[list[str], int]:
 
     out = subprocess.run(base + ["version"], capture_output=True, text=True)
     text = (out.stdout or "") + (out.stderr or "")
-    m = re.search(r"esptool\s+v?(\d+)\.", text)
+    m = re.search(r"esptool(?:\.py)?\s+v?(\d+)\.", text)
     major = int(m.group(1)) if m else 5
     return base, major
 
