@@ -258,12 +258,16 @@ ZCode ──hook──> zcode-hook.py ──UDP 本机──> bridge.py
                                         ESP32 状态页
 ```
 
-> **不想手动敲命令**：把下面这段发给 ZCode 里的 AI，它会按步骤装好并提示你重启：
+> **不想手动敲命令**：把下面这段整段复制给 ZCode 里的 AI，让它帮你装：
 >
-> 请按顺序帮我完成 ESP32 用量监视器的桥接安装：1) 在仓库目录运行
-> `python tools/agent-bridge/install-hooks.py`；如果提示没有 Python，先帮我确认/安装
-> Python 3；2) 装完提示我重启 ZCode；3) 重启后运行 `python tools/agent-bridge/bridge.py`
-> 常驻。每一步把关键输出告诉我，不要改动其他配置。
+> ```text
+> 请按顺序帮我完成 ESP32 用量监视器的桥接安装：
+> 1) 在仓库目录运行 python tools/agent-bridge/install-hooks.py；
+>    如果提示没有 Python，先帮我确认/安装 Python 3；
+> 2) 装完提示我重启 ZCode；
+> 3) 重启后运行 python tools/agent-bridge/bridge.py 常驻。
+> 每一步把关键输出告诉我，不要改动其他配置。
+> ```
 
 ### 第一步：PC 上装 hook（一次性）
 

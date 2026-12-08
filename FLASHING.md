@@ -101,15 +101,17 @@ python tools/configure.py --from-file my.json  # 用现成 JSON 写入
    `volc.key.example`），并让设备 `act_token` 与 `agent-bridge/act.token` 一致
    （`configure` 会询问）。
 
-> **不想手动敲命令**：把下面这段直接发给 ZCode 里的 AI，让它帮你装：
+> **不想手动敲命令**：把下面这段整段复制给 ZCode 里的 AI，让它帮你装：
 >
+> ```text
 > 请按顺序帮我完成 ESP32 用量监视器的桥接安装：
-> 1) 在这个解压目录运行 `python agent-bridge/install-hooks.py`；如果提示没有
->    Python，先帮我确认/安装 Python 3；
+> 1) 在这个解压目录运行 python agent-bridge/install-hooks.py；
+>    如果提示没有 Python，先帮我确认/安装 Python 3；
 > 2) 装完提示我重启 ZCode；
-> 3) 重启后运行 `python agent-bridge/bridge.py` 常驻（Windows 也可以双击
->    `agent-bridge/start-bridge.bat`）。
+> 3) 重启后运行 python agent-bridge/bridge.py 常驻（Windows 也可以双击
+>    agent-bridge/start-bridge.bat）。
 > 每一步把关键输出告诉我，不要改动其他配置。
+> ```
 
 完整原理与排查见 [README 的 ZCode 状态页教程](README.md#zcode-状态页完整教程)。
 
