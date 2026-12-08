@@ -179,6 +179,15 @@ Agent 状态页（可选，需要一台常开的电脑）：
   volc.key.example），并让设备的 act_token 与 agent-bridge/act.token 一致
   （configure 会问）。
 
+懒得手动敲命令？把下面这段直接发给 ZCode 里的 AI：
+  请按顺序帮我完成 ESP32 用量监视器的桥接安装：
+  1) 在这个解压目录运行 python agent-bridge/install-hooks.py；
+     如果提示没有 Python，先帮我确认/安装 Python 3；
+  2) 装完提示我重启 ZCode；
+  3) 重启后运行 python agent-bridge/bridge.py 常驻（Windows 也可以双击
+     agent-bridge/start-bridge.bat）。
+  每一步把关键输出告诉我，不要改动其他配置。
+
 这个包只包含固件和配置脚本，不包含任何账号凭据。
 凭据由 configure.bat 从你的电脑直接写入设备（地址 0x610000），
 不经过任何服务器；每次写入前会把旧配置备份到 configure-backup/。
