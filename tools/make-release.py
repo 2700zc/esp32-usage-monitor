@@ -166,16 +166,18 @@ macOS / Linux：在解压目录执行 python3 flash.py 和 python3 configure.py�
   发送电脑的右 Alt，WiFi 配置从设置页的「WiFi 配置」行进入。
 
 Agent 状态页（可选，需要一台常开的电脑）：
+本包已附带桥接程序（agent-bridge/ 目录，只用 Python 标准库，不需要额外安装）。
 - ZCode 自身不对外发布状态，要先给它装一次 hook（写入 ~/.zcode/cli/config.json，
   自动备份，装完需重启 ZCode）：
-     python tools/agent-bridge/install-hooks.py
-  卸载：python tools/agent-bridge/install-hooks.py --uninstall
+     python agent-bridge/install-hooks.py
+  卸载：python agent-bridge/install-hooks.py --uninstall
 - 然后常驻桥接：
-     python tools/agent-bridge/bridge.py
+     python agent-bridge/bridge.py
   设备会自动在局域网发现桥接，不需要填 IP。首次连不上时按启动打印的
   防火墙命令放行 TCP 8787 / UDP 8789。
-- 语音输入（BOOT）还需要 tools/agent-bridge/volc.key（火山引擎 API Key），
-  并让设备的 act_token 与 tools/agent-bridge/act.token 一致（configure 会问）。
+- 语音输入（BOOT）还需要 agent-bridge/volc.key（火山引擎 API Key，参考同目录的
+  volc.key.example），并让设备的 act_token 与 agent-bridge/act.token 一致
+  （configure 会问）。
 
 这个包只包含固件和配置脚本，不包含任何账号凭据。
 凭据由 configure.bat 从你的电脑直接写入设备（地址 0x610000），
@@ -191,6 +193,15 @@ Agent 状态页（可选，需要一台常开的电脑）：
 def make_zip(image: Path, version: str) -> Path:
     zip_path = DIST / "esp32-usage-monitor-flash.zip"
     root = "esp32-usage-monitor-flash"
+    # 桥接只用标准库；act.token / volc.key / devices.json / 日志不入包
+    # （见下方防泄漏断言）。
+    bridge_dir = ROOT / "tools" / "agent-bridge"
+    bridge_files = [
+        "bridge.py", "install-hooks.py", "zcode-hook.py",
+        "start-bridge.bat", "bridge-daemon.bat", "bridge-hidden.vbs",
+        "run-mac.sh", "install-launchd.sh",
+        "README.md", "volc.key.example",
+    ]
     files = {
         "flash.bat": ROOT / "tools" / "flash.bat",
         "flash.py": ROOT / "tools" / "flash.py",
@@ -198,7 +209,9 @@ def make_zip(image: Path, version: str) -> Path:
         "configure.py": ROOT / "tools" / "configure.py",
         "full.bin": image,
     }
-    missing = [str(p) for p in files.values() if not p.exists()]
+    for name in bridge_files:
+        files[f"agent-bridge/{name}"] = bridge_dir / name
+    missing = [f"{name}（{src}）" for name, src in files.items() if not src.exists()]
     if missing:
         raise Die("发布包缺少文件：\n  " + "\n  ".join(missing))
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
@@ -208,8 +221,12 @@ def make_zip(image: Path, version: str) -> Path:
                    f"{sha256(image)}  full.bin\n")
         z.writestr(f"{root}/README.txt", customer_readme(version))
         names = z.namelist()
-    if any("config.json" in n or "littlefs" in n for n in names):
-        raise Die("发布包里出现了配置文件，已中止。")
+    banned_exact = {"config.json", "act.token", "volc.key", "devices.json"}
+    for n in names:
+        base = Path(n).name
+        if (base in banned_exact or base.endswith(".log")
+                or "__pycache__" in n or "littlefs" in n.lower()):
+            raise Die(f"发布包里出现了不该出现的文件，已中止：{n}")
     return zip_path
 
 
