@@ -107,11 +107,18 @@ def check_len(key: str, value: str, limit: int) -> str:
 def check_agent_url(value: str) -> str:
     if not value:
         return value
-    # 设备端只接受 http://（agent_client.cpp 对 https:// 明确返回 false），
-    # 放行 https 会变成"配了却没生效"。
-    if not re.fullmatch(r"http://[^\s/:]+(?::\d+)?(?:/\S*)?", value):
+    # 与设备端 agParseUrl / main.cpp 的缓冲区一致：host<48、path<40（含结尾 0）。
+    m = re.fullmatch(r"http://([^\s/:]+)(?::(\d+))?(?:/(\S*))?", value)
+    if not m:
         raise Die("agent_url 必须是 http://<局域网地址>:8787/agent 形式；"
                   "设备只支持 http（不支持 https），不需要就留空。")
+    host, port, path = m.group(1), m.group(2), m.group(3) or ""
+    if len(host.encode("utf-8")) > 47:
+        raise Die("agent_url 的主机名/地址太长（最多 47 字节）。")
+    if port is not None and not 1 <= int(port) <= 65535:
+        raise Die("agent_url 的端口必须在 1–65535 之间。")
+    if len(path.encode("utf-8")) > 39:
+        raise Die("agent_url 的路径太长（最多 39 字节），一般填 /agent 即可。")
     return value
 
 
@@ -327,8 +334,11 @@ def pick_port(explicit: str | None, assume_yes: bool) -> str:
             say(f"  {i}) {p.device}  {p.description}")
         if assume_yes or not sys.stdin.isatty():
             raise Die("请用 --port 指定串口。")
-        i = prompt(f"选择 1-{len(esp)} [1]: ").strip() or "1"
-        return esp[int(i) - 1].device
+        while True:
+            raw = prompt(f"选择 1-{len(esp)} [1]: ").strip() or "1"
+            if raw.isdigit() and 1 <= int(raw) <= len(esp):
+                return esp[int(raw) - 1].device
+            say(f"输入无效，请输入 1–{len(esp)}。")
     say("没有找到 Espressif 设备。当前串口：")
     for p in ports or []:
         vid = f"{p.vid:04X}" if p.vid else "----"
@@ -490,8 +500,8 @@ def main() -> int:
 
     if args.from_file:
         if args.keep_existing:
-            say("提示：--from-file 已指定完整配置，--keep-existing 的默认值不参与"
-                "（仍会先备份旧分区）。")
+            tail = "。" if args.dry_run else "（仍会先备份旧分区）。"
+            say("提示：--from-file 已指定完整配置，--keep-existing 的默认值不参与" + tail)
         cfg = normalize_config(load_json_lenient(Path(args.from_file)))
         summarize(cfg)
     else:

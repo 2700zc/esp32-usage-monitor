@@ -21,7 +21,11 @@ if not defined PY (
 %PY% "%~dp0configure.py" %*
 set "RC=%ERRORLEVEL%"
 echo.
-if "%RC%"=="2" exit /b 0
+if "%RC%"=="2" (
+  echo Configure cancelled.
+  pause
+  exit /b 0
+)
 if not "%RC%"=="0" echo Configure failed. Send the text above to the seller.
 pause
 exit /b %RC%
