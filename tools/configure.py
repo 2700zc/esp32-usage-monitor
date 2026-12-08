@@ -418,7 +418,7 @@ def collect_interactive(old: dict | None) -> dict:
         cfg["act_token"] = str(old["act_token"]).strip()
     else:
         cfg["act_token"] = ""
-    if not cfg.get("oc_api_key"):
+        # act_token 用于按键页/语音（与 OpenCode 凭据无关），必须独立询问。
         answer = prompt("act_token：配置实验性按键页令牌？[y/N] ").strip().lower()
         if answer in ("y", "yes"):
             cfg["act_token"] = ask("act_token（[A-Za-z0-9_-]{8,63}）")
