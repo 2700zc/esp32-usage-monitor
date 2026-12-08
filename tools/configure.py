@@ -363,16 +363,21 @@ def preflight(base: list[str], major: int, port: str) -> None:
         raise Die("目标不是 ESP32-S3，已停止，未写入任何数据。")
 
 
-def backup_partition(base: list[str], major: int, port: str) -> tuple[Path, bytes]:
+def backup_partition(base: list[str], major: int, port: str,
+                     baud: str = "460800") -> tuple[Path, bytes]:
     dest_dir = HERE / "configure-backup"
     dest_dir.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     dest = dest_dir / f"littlefs-{stamp}.bin"
     read = "read-flash" if major >= 5 else "read_flash"
-    cmd = base + ["--chip", "esp32s3", "--port", port,
+    cmd = base + ["--chip", "esp32s3", "--port", port, "--baud", baud,
                   read, hex(SPIFFS_OFFSET), hex(SPIFFS_SIZE), str(dest)]
     say("> " + " ".join(cmd))
     r = subprocess.run(cmd)
+    if r.returncode != 0 and baud != "115200":
+        say(f"\n{baud} 波特率失败，降速到 115200 重试（会慢一些）...")
+        cmd[cmd.index(baud)] = "115200"
+        r = subprocess.run(cmd)
     if r.returncode != 0 or not dest.exists():
         raise Die("读取设备现有配置失败，已中止（未写入）。")
     data = dest.read_bytes()
@@ -491,7 +496,7 @@ def main() -> int:
         base, major = esptool_cmd()
         port = pick_port(args.port, args.yes)
         preflight(base, major, port)
-        _, data = backup_partition(base, major, port)
+        _, data = backup_partition(base, major, port, args.baud)
         backed_up = True
         old = read_device_config(data)
         if old is None:
@@ -541,7 +546,7 @@ def main() -> int:
         port = pick_port(args.port, args.yes)
         preflight(base, major, port)
     if not backed_up:
-        backup_partition(base, major, port)
+        backup_partition(base, major, port, args.baud)
 
     # mkstemp 的 fd 必须由调用方关闭：Windows 上未关闭的文件无法删除，
     # 会让"写入成功"在 finally 清理时变成 PermissionError。
