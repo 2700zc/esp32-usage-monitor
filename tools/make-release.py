@@ -165,6 +165,18 @@ macOS / Linux：在解压目录执行 python3 flash.py 和 python3 configure.py�
 - 短按 BOOT：按键页关闭时（默认）进入 WiFi 配置界面；开启按键页后改为
   发送电脑的右 Alt，WiFi 配置从设置页的「WiFi 配置」行进入。
 
+Agent 状态页（可选，需要一台常开的电脑）：
+- ZCode 自身不对外发布状态，要先给它装一次 hook（写入 ~/.zcode/cli/config.json，
+  自动备份，装完需重启 ZCode）：
+     python tools/agent-bridge/install-hooks.py
+  卸载：python tools/agent-bridge/install-hooks.py --uninstall
+- 然后常驻桥接：
+     python tools/agent-bridge/bridge.py
+  设备会自动在局域网发现桥接，不需要填 IP。首次连不上时按启动打印的
+  防火墙命令放行 TCP 8787 / UDP 8789。
+- 语音输入（BOOT）还需要 tools/agent-bridge/volc.key（火山引擎 API Key），
+  并让设备的 act_token 与 tools/agent-bridge/act.token 一致（configure 会问）。
+
 这个包只包含固件和配置脚本，不包含任何账号凭据。
 凭据由 configure.bat 从你的电脑直接写入设备（地址 0x610000），
 不经过任何服务器；每次写入前会把旧配置备份到 configure-backup/。

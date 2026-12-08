@@ -75,6 +75,32 @@ python tools/configure.py --from-file my.json  # 用现成 JSON 写入
 - 全部留空会拒绝写入；至少填一项，对应页面才会出现。
 - 换 key 再跑一次即可，WiFi 不需要重新配。
 
+## Agent 状态页 / 语音（可选）
+
+需要一台常开的 PC 或 Mac（桥接机）：
+
+1. 给 ZCode 装一次 hook（写入 `~/.zcode/cli/config.json`，自动备份，装完需重启 ZCode）：
+
+   ```bash
+   python tools/agent-bridge/install-hooks.py
+   ```
+
+   卸载：`python tools/agent-bridge/install-hooks.py --uninstall`
+
+2. 常驻桥接：
+
+   ```bash
+   python tools/agent-bridge/bridge.py
+   ```
+
+   设备会自动在局域网发现桥接，不需要填 IP。首次连不上时，按启动打印的命令
+   放行 TCP 8787 / UDP 8789。
+
+3. 语音输入（BOOT）还需要 `tools/agent-bridge/volc.key`（火山引擎 API Key），
+   并让设备 `act_token` 与 `tools/agent-bridge/act.token` 一致（`configure` 会询问）。
+
+完整原理与排查见 [README 的 ZCode 状态页教程](README.md#zcode-状态页完整教程)。
+
 ## 命令行 / 给 AI 用
 
 ```bash
